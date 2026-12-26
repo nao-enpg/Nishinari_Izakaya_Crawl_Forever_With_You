@@ -20,12 +20,14 @@ export const OJI_LOG_RESULTS = [
   "server",
   "none",
   "exhausted",
+  // F25（specs/025-oji-rag の contracts/http.md の 2・3）
+  "expired",
 ] as const;
 
 export type OjiLogResult = (typeof OJI_LOG_RESULTS)[number];
 
 /** step の一覧（F11 で pick・others を足した） */
-const OJI_LOG_STEPS = ["start", "answer", "pick", "others"] as const;
+const OJI_LOG_STEPS = ["start", "answer", "pick", "others", "ask"] as const;
 export type OjiLogStep = (typeof OJI_LOG_STEPS)[number];
 
 export type OjiLogInput = {
@@ -38,6 +40,10 @@ export type OjiLogInput = {
   ms: number;
   inputTokens: number;
   outputTokens: number;
+  /** F25（ask だけ）: Google マップの道具を付けたか・出典の数・道具を外して呼び直したか */
+  maps?: boolean;
+  sources?: number;
+  fallback?: boolean;
 };
 
 export type OjiLog = {
@@ -48,6 +54,9 @@ export type OjiLog = {
   ms: number;
   inputTokens: number;
   outputTokens: number;
+  maps?: boolean;
+  sources?: number;
+  fallback?: boolean;
 };
 
 const RESULTS: ReadonlySet<string> = new Set(OJI_LOG_RESULTS);
@@ -66,21 +75,16 @@ export function ojiLogLine(input: OjiLogInput): string {
     step: STEPS.has(input.step) ? input.step : "start",
     // 型の外から一覧に無い値が来ても、その文は出さない
     result: RESULTS.has(input.result) ? input.result : "server",
-    ms: count(input.ms),
-    inputTokens: count(input.inputTokens),
-    outputTokens: count(input.outputTokens),
-  };
-  if (typeof input.geminiStatus === "number" && Number.isInteger(input.geminiStatus)) {
-    // 項目の順を決まった順にする（geminiStatus は result の後）
-    return JSON.stringify({
-      type: log.type,
-      step: log.step,
-      result: log.result,
-      geminiStatus: input.geminiStatus,
-      ms: log.ms,
-      inputTokens: log.inputTokens,
-      outputTokens: log.outputTokens,
-    } satisfies OjiLog);
+  } as OjiLog;
+  // 項目の順を決まった順にする（geminiStatus は result の後。F25 の maps・sources・fallback は outputTokens の後）
+  if (typeof input.geminiStatus === "number" && Number.isInteger(input.geminiStatus)) log.geminiStatus = input.geminiStatus;
+  log.ms = count(input.ms);
+  log.inputTokens = count(input.inputTokens);
+  log.outputTokens = count(input.outputTokens);
+  if (log.step === "ask") {
+    log.maps = input.maps === true;
+    log.sources = count(input.sources);
+    log.fallback = input.fallback === true;
   }
   return JSON.stringify(log);
 }

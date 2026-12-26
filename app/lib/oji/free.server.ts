@@ -220,3 +220,78 @@ export async function failFreeConsultation(db: Db, args: { consultationId: numbe
     extraSet: `, status = CASE WHEN status = 'in_progress' THEN 'failed' ELSE status END`,
   }).run();
 }
+
+// ---- 探す材料（research.md R-04 の 2・R-06・R-07） ----
+
+/** 載せている店（番号・店名・紹介・タグ）と、その人の旅程表と、ベクトルの版の番号を batch() の1回で読む */
+export async function readFreeSources(db: Db, userId: number): Promise<{
+  shops: { id: number; name: string; description: string; tags: string[] }[];
+  plans: { id: number; name: string | null }[];
+  version: number;
+}> {
+  const [shopResult, tagResult, planResult, versionResult] = await db.batch([
+    db.prepare(`SELECT id, name, description FROM izakayas WHERE hidden = 0 AND place_id IS NOT NULL ORDER BY id`),
+    db.prepare(
+      `SELECT it.izakaya_id, t.name FROM izakaya_tags it JOIN tags t ON t.id = it.tag_id JOIN izakayas i ON i.id = it.izakaya_id ` +
+        `WHERE i.hidden = 0 AND i.place_id IS NOT NULL ORDER BY t.sort_order, t.id`,
+    ),
+    db.prepare(`SELECT id, name FROM plans WHERE user_id = ?1 ORDER BY created_at DESC, id DESC`).bind(userId),
+    db.prepare(`SELECT version FROM oji_embedding_state WHERE id = 1`),
+  ]);
+  const tags = new Map<number, string[]>();
+  for (const row of (tagResult?.results ?? []) as { izakaya_id: number; name: string }[]) {
+    const list = tags.get(row.izakaya_id);
+    if (list) list.push(row.name);
+    else tags.set(row.izakaya_id, [row.name]);
+  }
+  const versionRow = (versionResult?.results as { version: number }[] | undefined)?.[0];
+  return {
+    shops: ((shopResult?.results ?? []) as { id: number; name: string; description: string | null }[]).map((row) => ({
+      id: row.id,
+      name: row.name,
+      description: row.description ?? "",
+      tags: tags.get(row.id) ?? [],
+    })),
+    plans: ((planResult?.results ?? []) as { id: number; name: string | null }[]).map((row) => ({ id: row.id, name: row.name })),
+    version: typeof versionRow?.version === "number" ? versionRow.version : 0,
+  };
+}
+
+/** クチコミの本文を番号で読む（今あるものだけ。消したクチコミの本文は渡らない。SC-005）。書いた人の名前・日付・ユーザーの番号は読まない */
+export async function readReviewBodies(db: Pick<D1Database, "prepare">, reviewIds: readonly number[]): Promise<Map<number, string>> {
+  if (reviewIds.length === 0) return new Map();
+  const placeholders = reviewIds.map((_, index) => `?${index + 1}`).join(", ");
+  const rows = (await db.prepare(`SELECT id, body FROM izakaya_reviews WHERE id IN (${placeholders})`).bind(...reviewIds).all<{ id: number; body: string }>()).results;
+  return new Map(rows.map((row) => [row.id, row.body] as const));
+}
+
+/** 二重送信の応答のために、1往復目の答えとすすめた店（店名つき）を読む。無ければ null */
+export async function readFirstTurnAnswer(db: Db, args: { consultationId: number; userId: number }): Promise<{
+  reply: string;
+  picks: { id: number; name: string; reason: string }[];
+} | null> {
+  const [turnResult, pickResult] = await db.batch([
+    db
+      .prepare(
+        `SELECT t.reply FROM oji_free_turns t JOIN oji_consultations c ON c.id = t.consultation_id ` +
+          `WHERE c.id = ?1 AND c.user_id = ?2 AND t.turn_no = 1 AND c.texts_cleared_at IS NULL AND t.reply IS NOT NULL`,
+      )
+      .bind(args.consultationId, args.userId),
+    db
+      .prepare(
+        `SELECT r.izakaya_id, i.name, r.reason FROM oji_recommendations r JOIN oji_consultations c ON c.id = r.consultation_id ` +
+          `JOIN izakayas i ON i.id = r.izakaya_id WHERE c.id = ?1 AND c.user_id = ?2 AND r.round = 1 ORDER BY r.position`,
+      )
+      .bind(args.consultationId, args.userId),
+  ]);
+  const turn = (turnResult?.results as { reply: string }[] | undefined)?.[0];
+  if (turn === undefined) return null;
+  return {
+    reply: turn.reply,
+    picks: ((pickResult?.results ?? []) as { izakaya_id: number; name: string; reason: string }[]).map((row) => ({
+      id: row.izakaya_id,
+      name: row.name,
+      reason: row.reason,
+    })),
+  };
+}

@@ -47,6 +47,8 @@ export default [
   route("oji/pick", "routes/oji-pick.ts", { caseSensitive: true }),
   // ほかの店もの口（F11 US6。specs/011-oji-variety の contracts/http.md の 4）
   route("oji/others", "routes/oji-others.ts", { caseSensitive: true }),
+  // 自由に聞くの口（F25。specs/025-oji-rag の contracts/http.md の 2）
+  route("oji/ask", "routes/oji-ask.ts", { caseSensitive: true }),
   route("__e2e/server-error", "routes/e2e-server-error.tsx", { caseSensitive: true }),
   ...e2eRoutes,
   route("*", "routes/not-found.tsx"),
