@@ -360,6 +360,27 @@ export const en = {
       retry_at: "You can ask again from {time} (Japan time).",
       retry_time: "{mon} {d}, {h}:{mm}",
     },
+    entry: {
+      lead: "How do you wanna ask me? 😊",
+      pick_label: "Pick in 3 questions",
+      pick_note: "Answer my questions",
+      free_label: "Ask freely",
+      free_note: "Tell me what you want or ask about a shop",
+    },
+    free: {
+      lead: "Ask me anything. I'll look through the shops on this site 😉",
+      field_label: "Your question",
+      placeholder: "e.g. A quiet standing bar?",
+      send: "Send",
+      count: "{n}/{max}",
+      turns_left: "{n} more questions",
+      finished: "That's all for this chat. Ask me again anytime 😊",
+      new_chat: "Start a new chat",
+      invalid: "Please write 1 to 200 characters",
+      expired: "This chat has expired. Please start a new chat",
+      conflict: "Your question may not have been sent. Please start a new chat",
+      sources_lead: "This answer also uses information from Google Maps",
+    },
   },
   // クチコミ（F23）
   izakaya_reviews: {

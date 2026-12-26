@@ -71,7 +71,8 @@ import { fillMessage } from "~/i18n/fill";
 import { withoutRandom } from "~/lib/izakaya-search";
 import { navItems } from "~/lib/nav-items";
 import { OJI_OTHERS_MAX, OJI_QUESTION_COUNT, OJI_USER_DAILY_LIMIT } from "~/lib/oji/limits";
-import { clearOjiReturn, ojiReturnRecordFrom, writeOjiReturn } from "~/lib/oji/return-state";
+import { clearOjiReturn, ojiFreeReturnRecordFrom, ojiReturnRecordFrom, writeOjiReturn } from "~/lib/oji/return-state";
+import { OjiEntryView, OjiFreeView, ojiFreeInitialState, ojiFreeNextState } from "~/components/oji-free-view";
 import { cn } from "~/lib/utils";
 import type { loader as rootLoader } from "~/root";
 
@@ -84,10 +85,39 @@ export type OjiRecommendRound =
   | { kind: "none"; intro: string }
   | { kind: "exhausted" };
 
+/** 自由に聞くの1往復（F25。specs/025-oji-rag の research.md R-11。出典はタブの中の会話にだけ持ち、答えの文と一緒にしか出さない） */
+export type OjiFreeTurn = {
+  question: string;
+  reply: string;
+  izakayas: { id: number; name: string; reason: string }[];
+  sources: { uri: string; title: string }[];
+};
+
+/** 自由に聞くの会話の最後に出す知らせ（F25。contracts/screens.md の 2） */
+export type OjiFreeNotice = { kind: "error"; reason: OjiErrorReason; retryAt?: string } | { kind: "invalid" } | { kind: "expired" } | { kind: "conflict" };
+
+/** 自由に聞くの状態（F25） */
+export type OjiFreeState = {
+  kind: "free";
+  /** 1回目に送る値（1回目が失敗したら作り直す） */
+  requestId: string;
+  /** 1回目の答えが来るまでは null */
+  consultationId: number | null;
+  turns: OjiFreeTurn[];
+  plans: { id: number; name: string | null }[];
+  /** あと何回聞けるか（0〜3） */
+  turnsLeft: number;
+  sending: boolean;
+  notice: OjiFreeNotice | null;
+};
+
 /** シートの状態（data-model.md の 5。保存しない） */
 export type OjiSheetState =
   | { kind: "closed" }
   | { kind: "login_required" }
+  /** F25: 相談の入口（「3問で選ぶ」「自由に聞く」。口を呼ばない） */
+  | { kind: "entry" }
+  | OjiFreeState
   /** phrase は待つ間の一言の番号（辞書の oji.sheet.thinkingPhrases。考え中に入るたびに選ぶ。F11 US4） */
   | { kind: "loading"; step: "start" | "answer" | "pick"; phrase: number }
   | {
@@ -129,7 +159,7 @@ const REQUEST_TIMEOUT_MS = 15_000;
 export type OjiPostResult = { kind: "response"; status: number; body: unknown } | { kind: "network" };
 
 /** 自サイトの口に JSON を送る。通信の失敗・時間切れは network */
-async function postJson(path: string, payload: unknown): Promise<OjiPostResult> {
+export async function postJson(path: string, payload: unknown): Promise<OjiPostResult> {
   try {
     const response = await fetch(path, {
       method: "POST",
@@ -336,7 +366,7 @@ export function ojiLocationKey(location: { pathname: string; search: string; has
 }
 
 /** 相談の状態と、口の呼び出し（開いている間だけ動く） */
-function useOjiConsultation(open: boolean, random: () => number, restore: RecommendedState | null, restoreFocusShopId: number | null) {
+function useOjiConsultation(open: boolean, random: () => number, restore: RecommendedState | OjiFreeState | null, restoreFocusShopId: number | null) {
   const locale = useLocale();
   const location = useLocation();
   // 結果を持つときの戻り先（今の一覧の履歴の位置と URL。シートはモーダルなので、開いている間は変わらない）
@@ -353,6 +383,8 @@ function useOjiConsultation(open: boolean, random: () => number, restore: Recomm
   const [moveFocus, setMoveFocus] = useState(false);
   // 「ほかの店も」を送っている間の、待つ間の一言の番号（F11 US6。押すたびに選ぶ）
   const [othersPhrase, setOthersPhrase] = useState(0);
+  // 自由に聞くの質問を送っている間の、待つ間の一言の番号（F25。送るたびに選ぶ）
+  const [freePhrase, setFreePhrase] = useState(0);
 
   const start = useCallback(async () => {
     // 新しい相談を始めたら、持っていた結果を捨てる（F16。FR-006）
@@ -387,7 +419,10 @@ function useOjiConsultation(open: boolean, random: () => number, restore: Recomm
       return;
     }
     if (open) {
-      void start();
+      // F25: 開いたら、まず入口（「3問で選ぶ」「自由に聞く」）を出す。口を呼ばず、回数も使わない（FR-001）
+      session.current = discardOjiSession(session.current);
+      sending.current = false;
+      setState({ kind: "entry" });
       return;
     }
     session.current = discardOjiSession(session.current);
@@ -396,11 +431,16 @@ function useOjiConsultation(open: boolean, random: () => number, restore: Recomm
     // 開いたときだけ始める（言語が変わったら、画面を移るので閉じる。FR-012）
   }, [open]);
 
-  // おすすめの状態になったら、結果を持つ（F16。送っている間は書かず、送る前の値を残す。R-02）
+  // おすすめの状態になったら、結果を持つ（F16。送っている間は書かず、送る前の値を残す。R-02）。
+  // F25: 自由に聞くの会話も、往復が1つ以上あれば同じ鍵に持つ（FR-013a。送っている間は書かない）
   useEffect(() => {
-    if (state.kind !== "recommended") return;
-    const record = ojiReturnRecordFrom(state, entry, locale, focusShopId.current);
-    if (record !== null) writeOjiReturn(record);
+    if (state.kind === "recommended") {
+      const record = ojiReturnRecordFrom(state, entry, locale, focusShopId.current);
+      if (record !== null) writeOjiReturn(record);
+    } else if (state.kind === "free" && !state.sending && state.turns.length > 0) {
+      const record = ojiFreeReturnRecordFrom(state, entry, locale, focusShopId.current);
+      if (record !== null) writeOjiReturn(record);
+    }
     // 状態が替わったときだけ書く（戻り先と言語は、開いている間は変わらない）
   }, [state]);
 
@@ -408,8 +448,12 @@ function useOjiConsultation(open: boolean, random: () => number, restore: Recomm
   const rememberDetail = useCallback(
     (shopId: number) => {
       focusShopId.current = shopId;
-      if (state.kind !== "recommended") return;
-      const record = ojiReturnRecordFrom(state, entry, locale, shopId);
+      const record =
+        state.kind === "recommended"
+          ? ojiReturnRecordFrom(state, entry, locale, shopId)
+          : state.kind === "free"
+            ? ojiFreeReturnRecordFrom(state, entry, locale, shopId)
+            : null;
       if (record !== null) writeOjiReturn(record);
     },
     [state, entry.key, entry.path, locale],
@@ -467,7 +511,55 @@ function useOjiConsultation(open: boolean, random: () => number, restore: Recomm
     void start();
   }, [start]);
 
-  return { state, answer, pick, others, retry, moveFocus, othersPhrase, rememberDetail };
+  /** F25: 入口の「自由に聞く」。口は呼ばない（1回目の送信で相談を始める）。持っていた結果は捨てる */
+  const chooseFree = useCallback(() => {
+    if (sending.current) return;
+    clearOjiReturn();
+    focusShopId.current = null;
+    session.current = beginOjiSession(session.current);
+    setState(ojiFreeInitialState(session.current.requestId ?? crypto.randomUUID()));
+  }, []);
+
+  /** F25: 自由に聞くの質問を送る（1回目は相談を始めて回数を使う。2・3回目は使わない） */
+  const sendFree = useCallback(
+    async (previous: OjiFreeState, question: string) => {
+      if (sending.current || previous.sending) return;
+      const { generation } = session.current;
+      sending.current = true;
+      setFreePhrase(thinkingPhraseIndex(random));
+      const loadingState: OjiFreeState = { ...previous, sending: true, notice: null };
+      setState(loadingState);
+      const turn = previous.turns.length + 1;
+      const payload =
+        previous.consultationId === null
+          ? { requestId: previous.requestId, locale, turn: 1, question }
+          : { consultationId: previous.consultationId, turn, question };
+      const result = await postJson("/oji/ask", payload);
+      if (session.current.generation !== generation) return;
+      sending.current = false;
+      setState(ojiFreeNextState(loadingState, question, result));
+    },
+    [locale, random],
+  );
+
+  /** F25: 「新しく相談する」（入口へ戻る。持っていた会話は捨てる） */
+  const newChat = useCallback(() => {
+    if (sending.current) return;
+    clearOjiReturn();
+    focusShopId.current = null;
+    session.current = discardOjiSession(session.current);
+    setMoveFocus(true);
+    setState({ kind: "entry" });
+  }, []);
+
+  /** F25: 入口の「3問で選ぶ」（今の相談を始める。回数に数える） */
+  const choosePick = useCallback(() => {
+    if (sending.current) return;
+    setMoveFocus(true);
+    void start();
+  }, [start]);
+
+  return { state, answer, pick, others, retry, moveFocus, othersPhrase, rememberDetail, chooseFree, sendFree, newChat, choosePick, freePhrase };
 }
 
 /** 一覧の loader の値のうち、距離に使う所（店の番号と座標）。一覧の画面でないときは無い */
@@ -501,15 +593,16 @@ export function OjiSheet({
   open: boolean;
   onClose: () => void;
   onCloseAutoFocus?: (event: Event) => void;
-  /** 戻ったときに出す、持っていた結果（F16。あれば口を呼ばずにこれを出す） */
-  restore?: RecommendedState | null;
+  /** 戻ったときに出す、持っていた結果（F16。あれば口を呼ばずにこれを出す。F25: 自由に聞くの会話も） */
+  restore?: RecommendedState | OjiFreeState | null;
   /** 戻ったときにフォーカスを戻す店の番号（F16。S-03 の A） */
   restoreFocusShopId?: number | null;
   /** 待つ間の一言を選ぶ乱数（0 以上 1 未満。ふだんは Math.random。F11 US4、research.md R-14） */
   random?: () => number;
 }) {
   const t = useT();
-  const { state, answer, pick, others, retry, moveFocus, othersPhrase, rememberDetail } = useOjiConsultation(open, random, restore, restoreFocusShopId);
+  const { state, answer, pick, others, retry, moveFocus, othersPhrase, rememberDetail, chooseFree, sendFree, newChat, choosePick, freePhrase } =
+    useOjiConsultation(open, random, restore, restoreFocusShopId);
   const distanceOf = useOjiDistance(t);
   const loading = state.kind === "loading";
   // 戻って開いたときは、Radix に閉じるボタンへ移させず、押した「詳細を見る」へ移す（OjiRecommendedView。R-04）
@@ -537,6 +630,22 @@ export function OjiSheet({
               className="h-24 w-auto motion-safe:animate-pulse motion-reduce:animate-none"
             />
           </div>
+        )}
+        {state.kind === "entry" && <OjiEntryView t={t} onPick={choosePick} onFree={chooseFree} />}
+        {state.kind === "free" && (
+          <OjiFreeView
+            state={state}
+            t={t}
+            thinkingPhrase={t.oji.sheet.thinkingPhrases[freePhrase] ?? t.oji.sheet.thinkingPhrases[0]}
+            onSend={(question) => void sendFree(state, question)}
+            onNewChat={newChat}
+            onShowDetail={(shopId) => {
+              rememberDetail(shopId);
+              onClose();
+            }}
+            distanceOf={distanceOf}
+            restoring={restoring}
+          />
         )}
         {state.kind === "question" && (
           <OjiQuestionView
@@ -851,7 +960,7 @@ export function OjiRecommendedView({
 }
 
 /** おすすめの店のカードの並び（1回分。店ごとに店名・理由・「詳細を見る」・「追加」） */
-function OjiShopCards({
+export function OjiShopCards({
   shops,
   idPrefix,
   formId,
@@ -913,7 +1022,7 @@ function OjiShopCards({
 const RETRYABLE_REASONS: ReadonlySet<ErrorState["reason"]> = new Set(["timeout", "failed", "network"]);
 
 /** 理由ごとの文（辞書 oji.sheet.errors。test/i18n.test.ts が道筋を探すので、キーごとに書く） */
-function errorText(t: Messages, reason: ErrorState["reason"]): string {
+export function errorText(t: Messages, reason: ErrorState["reason"]): string {
   switch (reason) {
     case "limited_user":
       return fillMessage(t.oji.sheet.errors.limited_user, { limit: OJI_USER_DAILY_LIMIT });
@@ -938,7 +1047,7 @@ const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
  * いつからまた使えるか（retryAt。ISO 8601）を日本時間（UTC+9。夏時間なし）の文にする。読めなければ null。
  * 端末の時間帯に関わらず日本時間で出す（「1日」は日本時間の 0 時で区切る。FR-015）
  */
-function retryAtText(t: Messages, locale: Locale, retryAt: string | undefined): string | null {
+export function retryAtText(t: Messages, locale: Locale, retryAt: string | undefined): string | null {
   if (retryAt === undefined) return null;
   const time = new Date(retryAt).getTime();
   if (!Number.isFinite(time)) return null;

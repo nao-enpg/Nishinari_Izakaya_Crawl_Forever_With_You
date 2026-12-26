@@ -38,6 +38,9 @@ import {
   ojiThinkingPattern,
   ojiSheet,
   openOjiSheet,
+  openOjiEntry,
+  ojiEntryButton,
+  chooseOjiPickEntry,
   postOji,
   readOjiRecommendations,
   recordOjiStartRequests,
@@ -462,12 +465,13 @@ test.describe("「もう一度相談する」（US3 の場面 3、FR-013）", ()
 });
 
 test.describe("二重押し（spec の Edge Cases）", () => {
-  test("おぢのボタンを続けて2回押しても、始める要求は1つ", async ({ page }, testInfo) => {
+  test("入口の「3問で選ぶ」を続けて2回押しても、始める要求は1つ（F25: おぢのボタンは入口を出すだけ）", async ({ page }, testInfo) => {
     const startIds = recordOjiStartRequests(page);
     await loginAsNewPerson(page, testInfo, "ja");
-    await waitForHydration(page);
+    const entry = await openOjiEntry(page, "ja");
+    expect(startIds()).toHaveLength(0);
     const response = page.waitForResponse((r) => new URL(r.url()).pathname === "/oji/consultations" && r.request().method() === "POST");
-    await ojiButton(page, "ja").dblclick();
+    await ojiEntryButton(entry, "ja", "pick").dblclick();
     await response;
     // 2回目の押下で要求が出るなら、1つ目の応答より前に出ている
     expectDistinctRequestIds(startIds(), 1);
@@ -591,7 +595,9 @@ test.describe("1人1日の上限（US4 の場面 1、FR-015、data-model.md の 
     }
 
     const limited = page.waitForResponse((r) => new URL(r.url()).pathname === "/oji/consultations" && r.request().method() === "POST");
-    await ojiButton(page, "ja").click();
+    // F25: 入口の「3問で選ぶ」で始める（開いただけでは口を呼ばない）
+    const entry = await openOjiEntry(page, "ja");
+    await chooseOjiPickEntry(entry, "ja");
     const response = await limited;
     expect(response.status()).toBe(429);
     const body = (await response.json()) as { error?: unknown; scope?: unknown; retryAt?: unknown };

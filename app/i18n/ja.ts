@@ -416,6 +416,29 @@ export const ja = {
       retry_at: "{time}（日本時間）から、また相談できます。",
       retry_time: "{m}月{d}日 {h}:{mm}",
     },
+    // 相談の入口（F25。specs/025-oji-rag の research.md の文言の案。2026-12-27 関門1で Nao が承認）
+    entry: {
+      lead: "どうやって相談するカナ？😊",
+      pick_label: "3問で選ぶ",
+      pick_note: "おぢの質問に答えて選ぶヨ",
+      free_label: "自由に聞く",
+      free_note: "行きたい店や、気になる店のことを書いてネ",
+    },
+    // 自由に聞く（F25。同じ文言の案。`{n}` は fillMessage で埋める）
+    free: {
+      lead: "なんでも聞いてネ。おぢが載せてる店から探すヨ😉",
+      field_label: "おぢに聞くこと",
+      placeholder: "例: 静かに飲める立ち飲みある？",
+      send: "送る",
+      count: "{n}/{max}",
+      turns_left: "あと{n}回聞けます",
+      finished: "この相談はここまでだヨ。また聞いてネ😊",
+      new_chat: "新しく相談する",
+      invalid: "1〜200文字で書いてください",
+      expired: "この相談は時間がたったので、新しく相談してください",
+      conflict: "送れなかったかもしれません。新しく相談してください",
+      sources_lead: "次の Google マップの情報も使って答えました",
+    },
   },
   // クチコミ（F23。specs/023-izakaya-reviews の research.md の「文言の案」。関門1で Nao が承認）。`{n}` は fillMessage で埋める。キーは使う Phase で足す
   izakaya_reviews: {

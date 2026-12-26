@@ -20,7 +20,7 @@ import { settlePhotos, waitForAnimations } from "./f4-screens";
 import { LONG_SHOP_NAME } from "./f9-screens";
 import { waitForSeedWritten } from "./list-seed";
 import { waitForHydration } from "./login";
-import { consultUntilRecommended, loginAsNewPerson, OJI_STUB, OJI_TEXTS, ojiButton, ojiSheet, openOjiSheet, postOji } from "./oji";
+import { consultUntilRecommended, loginAsNewPerson, OJI_STUB, OJI_TEXTS, ojiButton, ojiSheet, openOjiSheet, openOjiEntry, chooseOjiPickEntry, postOji } from "./oji";
 
 /** 画面の状態の名前 */
 export type F10State = "button" | "question" | "recommended" | "limited" | "login";
@@ -95,7 +95,8 @@ async function openF10StateInner(page: Page, state: F10State, locale: Locale, te
         expect(status, `${i + 1} 回目`).toBe(200);
       }
       await openList(page, locale);
-      await ojiButton(page, locale).click();
+      // F25: 入口の「3問で選ぶ」で始める
+      await chooseOjiPickEntry(await openOjiEntry(page, locale), locale);
       await expect(ojiSheet(page, locale).getByRole("alert")).toContainText(texts.limitedUser);
       break;
     }
