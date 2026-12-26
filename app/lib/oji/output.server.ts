@@ -7,7 +7,7 @@
 // おまかせの選択肢（サーバーが最後に足す）、おすすめの種類（pick は1店、others は0〜3店）を足した。足した項目を求めないときは F10 のまま
 import { z } from "zod";
 
-import { OJI_FREE_REPLY_MAX } from "~/lib/oji/limits";
+import { OJI_FREE_REPLY_MAX } from "./limits";
 
 /** 質問（first・next）の答え。next では greeting は null。reaction は反応を求めたときだけある（F11。合わなければ null） */
 export type OjiQuestionOutput = { greeting: string | null; question: string; choices: string[]; reaction?: string | null };
