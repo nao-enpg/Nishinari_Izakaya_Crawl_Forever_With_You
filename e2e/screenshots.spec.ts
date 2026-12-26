@@ -1397,7 +1397,8 @@ async function askF25(sheet: ReturnType<typeof ojiSheet>, locale: Locale, questi
   await sheet.getByLabel(F25_TEXTS[locale].field).fill(question);
   await sheet.getByRole("button", { name: F25_TEXTS[locale].send, exact: true }).click();
   await expect(sheet.locator(`[data-oji-free-turn="${turn}"]`)).toBeVisible();
-  await expect(sheet.getByRole("status")).toHaveCount(0);
+  // 待つ間の一言（おぢの絵つきの status）が消えるまで（カードの中にもほかの status があるので、絵で見分ける）
+  await expect(sheet.locator('[role="status"]:has(img[src="/images/oji.png"])')).toHaveCount(0);
 }
 
 /** 答えの往復をシートの上の方に寄せて撮る */
