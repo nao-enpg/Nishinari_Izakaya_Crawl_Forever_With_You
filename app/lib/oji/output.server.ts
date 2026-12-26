@@ -192,3 +192,35 @@ export function parseRecommendOutput(
   if (picks.length === 0) return null;
   return { intro: parsed.data.intro, picks, ...reaction };
 }
+
+// ---- F25 自由に聞く（specs/025-oji-rag の contracts/gemini.md の 2、research.md R-08） ----
+
+/** 自由に聞くの答え。picks は渡した店の番号だけ（重ならない。0〜3店） */
+export type OjiFreeOutput = { reply: string; picks: { id: number; reason: string }[] };
+
+/** reply の上限（コードポイント。超えたら切らずに失敗） */
+const FREE_REPLY_MAX = 600;
+/** reply に入れてはいけないもの（改行は段落に使ってよいので、改行のほかの制御文字だけを止める） */
+const FREE_REPLY_FORBIDDEN = /http|www\.|[<>]|[\u0000-\u0009\u000B-\u001F\u007F-\u009F]|[\u202A-\u202E\u2066-\u2069]/iu;
+
+/**
+ * 自由に聞くの答えを確かめる。reply は空でなく 600 字まで（改行は3つ以上続けない形にそろえる）。picks は形の合うものだけを見て、
+ * 渡した店の番号だけを残し、重なりは前を残し、3店まで。reply が合わなければ失敗（null）
+ */
+export function parseFreeOutput(value: unknown, listedIds: ReadonlySet<number>): OjiFreeOutput | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).some((key) => key !== "reply" && key !== "picks")) return null;
+  if (typeof record.reply !== "string" || !Array.isArray(record.picks)) return null;
+  const reply = record.reply.replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  if (codePoints(reply) < 1 || codePoints(reply) > FREE_REPLY_MAX || FREE_REPLY_FORBIDDEN.test(reply)) return null;
+  const picks: { id: number; reason: string }[] = [];
+  for (const item of record.picks) {
+    const parsed = pickSchema.safeParse(item);
+    if (!parsed.success) continue;
+    if (!listedIds.has(parsed.data.id) || picks.some((pick) => pick.id === parsed.data.id)) continue;
+    picks.push(parsed.data);
+    if (picks.length >= 3) break;
+  }
+  return { reply, picks };
+}
