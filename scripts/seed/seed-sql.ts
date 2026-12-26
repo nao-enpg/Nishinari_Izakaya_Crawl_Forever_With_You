@@ -18,6 +18,8 @@
 // syntheticReviewStatements には入れない（ほかの多くのテストのファイルは、消すテーブルの並びに izakaya_checkins を持たないため。
 // 入れると、そのファイルの users・izakayas を消す文が外部キーで止まる）。使うのは pnpm db:seed・db:reset と test/db/seed.test.ts だけ。
 
+import { encodeVector, quantize, reviewSourceText, shopSourceText, sourceHash } from "../../app/lib/oji/embedding-codec.ts";
+import { syntheticEmbedding } from "../../app/lib/oji/synthetic-embedding.ts";
 import { buildImportStatements, sqlInt, sqlString, type SyntheticShop } from "../migrate/lib/import-sql.ts";
 import {
   SYNTHETIC_CHECKINS,
@@ -95,4 +97,55 @@ export function buildSeedStatements(now: Date): string[] {
     data: { dataset: SYNTHETIC_SEED_DATASET, report: syntheticDatasetReport(SYNTHETIC_SEED_DATASET) },
     synthetic: syntheticShops(now),
   });
+}
+
+/**
+ * 合成のベクトルの upsert の文（F25。specs/025-oji-rag の research.md R-17）。合成データの全店と合成のクチコミに、E2E の差し替えと同じ決まった関数
+ * （app/lib/oji/synthetic-embedding.ts）で作ったベクトルを入れ、版を上げる。元の文のハッシュは本物と同じ作り方（定期処理が作り直さないように）。
+ * 実データではない。syntheticReviewStatements の後ろに足す（クチコミのベクトルはクチコミの行を参照するため）
+ */
+export async function syntheticEmbeddingStatements(now: Date): Promise<string[]> {
+  const tagNames = new Map(SYNTHETIC_SEED_DATASET.tags.map((tag) => [tag.id, tag] as const));
+  const shopName = new Map(SYNTHETIC_SEED_DATASET.izakayas.map((shop) => [shop.id, shop.name] as const));
+  const stamp = sqlString(toDbDateTimeForSeed(now));
+  const shopRows: string[] = [];
+  for (const shop of SYNTHETIC_SEED_DATASET.izakayas) {
+    const tags = SYNTHETIC_SEED_DATASET.izakayaTags
+      .filter((link) => link.izakayaId === shop.id)
+      .map((link) => tagNames.get(link.tagId))
+      .filter((tag) => tag !== undefined)
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
+      .map((tag) => tag.name);
+    const text = shopSourceText({ name: shop.name, description: shop.description, tags });
+    const q = quantize(syntheticEmbedding(text));
+    shopRows.push(`(${sqlInt(shop.id)}, ${sqlString(await sourceHash(text))}, ${sqlString(encodeVector(q.values))}, ${q.scale}, ${stamp})`);
+  }
+  const reviewRows: string[] = [];
+  for (const review of SYNTHETIC_REVIEWS) {
+    const text = reviewSourceText(shopName.get(review.izakayaId) ?? "", review.body);
+    const q = quantize(syntheticEmbedding(text));
+    reviewRows.push(
+      `(${sqlInt(review.id)}, ${sqlInt(review.izakayaId)}, ${sqlString(await sourceHash(text))}, ${sqlString(encodeVector(q.values))}, ${q.scale}, ${stamp})`,
+    );
+  }
+  const statements: string[] = [];
+  for (let i = 0; i < shopRows.length; i += ROWS_PER_STATEMENT) {
+    statements.push(
+      `INSERT INTO "oji_shop_embeddings" ("izakaya_id", "source_hash", "vector", "scale", "created_at") VALUES ${shopRows.slice(i, i + ROWS_PER_STATEMENT).join(", ")} ` +
+        `ON CONFLICT ("izakaya_id") DO UPDATE SET "source_hash" = excluded."source_hash", "vector" = excluded."vector", "scale" = excluded."scale", "created_at" = excluded."created_at"`,
+    );
+  }
+  for (let i = 0; i < reviewRows.length; i += ROWS_PER_STATEMENT) {
+    statements.push(
+      `INSERT INTO "oji_review_embeddings" ("review_id", "izakaya_id", "source_hash", "vector", "scale", "created_at") VALUES ${reviewRows.slice(i, i + ROWS_PER_STATEMENT).join(", ")} ` +
+        `ON CONFLICT ("review_id") DO UPDATE SET "izakaya_id" = excluded."izakaya_id", "source_hash" = excluded."source_hash", "vector" = excluded."vector", "scale" = excluded."scale", "created_at" = excluded."created_at"`,
+    );
+  }
+  statements.push(`UPDATE "oji_embedding_state" SET "version" = "version" + 1, "updated_at" = ${stamp} WHERE "id" = 1`);
+  return statements;
+}
+
+/** D1 に書く日時の形（app/lib/db-datetime.ts の toDbDateTime と同じ） */
+function toDbDateTimeForSeed(date: Date): string {
+  return date.toISOString().replace(/Z$/, "+00:00");
 }

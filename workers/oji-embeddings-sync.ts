@@ -5,7 +5,7 @@
 // - 例外を外に投げない。埋め込み・D1 の失敗は ok: false の1行で終える（エラーの文・店の番号・本文・ベクトルは出さない。FR-025）
 // - ログは1回に1行の JSON（type・job・ok・created・deleted・remaining・reason・ms）
 import { embedBatch } from "~/lib/oji/embedding-client.server";
-import { planEmbeddingWork } from "~/lib/oji/embedding-plan";
+import { planEmbeddingWork } from "~/lib/oji/embedding-codec";
 import {
   bumpEmbeddingVersionStatement,
   deleteOrphanReviewEmbeddingStatement,

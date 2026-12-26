@@ -5,8 +5,7 @@
 // - 利用者の文・ベクトル・店の番号をログに出さない（FR-025）
 import { toDbDateTime } from "~/lib/db-datetime";
 
-import { decodeVector, encodeVector, quantize } from "./embedding-codec";
-import type { PlanReview, PlanShop } from "./embedding-plan";
+import { decodeVector, encodeVector, quantize, type PlanReview, type PlanShop } from "./embedding-codec";
 import type { EmbeddingRow } from "./retrieval";
 
 type Db = D1Database;

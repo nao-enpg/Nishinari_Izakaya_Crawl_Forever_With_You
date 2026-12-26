@@ -1,5 +1,6 @@
 // 検索用のベクトルの縮め方と元の文（specs/025-oji-rag の research.md S-04・R-05、contracts/gemini.md の 1、data-model の 1・5）。
-// 純粋な関数だけ（ハッシュは Web Crypto の SHA-256）。Worker と Node（取り込みの scripts）の両方で使う。外の部品を読み込まない。
+// 純粋な関数だけ（ハッシュは Web Crypto の SHA-256）。Worker と Node（取り込み・合成データの scripts）の両方で使う。ほかのファイルを読み込まない
+// （Node の scripts から拡張子つきで読めるように）。どのベクトルを作り直すかの計画（planEmbeddingWork）もここに置く。
 // - 768 個の値を、1行の最大の絶対値で −127〜127 の整数に縮め、倍率（元の値 = 縮めた値 × scale）と一緒に保存する
 // - 保存の形は 8 ビットの値の並びの base64（768 バイト → 1,024 文字）
 // - 元の文の形は Gemini の埋め込みの文書の書き方（質問は task の前置き、店とクチコミは title と text）。空の項目は入れない
@@ -95,4 +96,51 @@ export async function sourceHash(
   const data = new TextEncoder().encode(`${model}\u0000${dimensions}\u0000${text}`);
   const digest = await crypto.subtle.digest("SHA-256", data);
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+// ---- どのベクトルを作り直すか（research.md R-05・S-06、spec FR-020。毎時の定期処理と取り込みの両方が使う） ----
+// - 元の文のハッシュが変わった・ベクトルが無い店とクチコミを、店 → クチコミの順、番号の小さい順に並べる
+// - 元のクチコミが無くなったベクトルの行（消し損ね）を挙げる。店は消さないので店の行は挙げない
+
+export type PlanShop = { id: number; name: string; description: string | null; tags: readonly string[] };
+export type PlanReview = { id: number; izakayaId: number; shopName: string; body: string };
+
+/** 作るもの1件 */
+export type EmbeddingWorkItem =
+  | { kind: "shop"; izakayaId: number; text: string; hash: string }
+  | { kind: "review"; reviewId: number; izakayaId: number; text: string; hash: string };
+
+export type EmbeddingPlan = {
+  /** 作る・作り直すもの（店 → クチコミ、番号の小さい順） */
+  items: EmbeddingWorkItem[];
+  /** 元のクチコミが無いベクトルの行（クチコミの番号） */
+  orphanReviewIds: number[];
+};
+
+export async function planEmbeddingWork(input: {
+  shops: readonly PlanShop[];
+  reviews: readonly PlanReview[];
+  /** 今ある店のベクトルの、店の番号 → 元の文のハッシュ */
+  shopHashes: ReadonlyMap<number, string>;
+  /** 今あるクチコミのベクトルの、クチコミの番号 → 元の文のハッシュ */
+  reviewHashes: ReadonlyMap<number, string>;
+  /** true なら、ハッシュが同じでも全部を作り直す（取り込みの --embeddings） */
+  rebuildAll?: boolean;
+}): Promise<EmbeddingPlan> {
+  const items: EmbeddingWorkItem[] = [];
+  for (const shop of [...input.shops].sort((a, b) => a.id - b.id)) {
+    const text = shopSourceText(shop);
+    const hash = await sourceHash(text);
+    if (input.rebuildAll === true || input.shopHashes.get(shop.id) !== hash) items.push({ kind: "shop", izakayaId: shop.id, text, hash });
+  }
+  for (const review of [...input.reviews].sort((a, b) => a.id - b.id)) {
+    const text = reviewSourceText(review.shopName, review.body);
+    const hash = await sourceHash(text);
+    if (input.rebuildAll === true || input.reviewHashes.get(review.id) !== hash) {
+      items.push({ kind: "review", reviewId: review.id, izakayaId: review.izakayaId, text, hash });
+    }
+  }
+  const reviewIds = new Set(input.reviews.map((review) => review.id));
+  const orphanReviewIds = [...input.reviewHashes.keys()].filter((id) => !reviewIds.has(id)).sort((a, b) => a - b);
+  return { items, orphanReviewIds };
 }

@@ -4,11 +4,11 @@ import { env } from "cloudflare:workers";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OJI_EMBEDDING_DIMENSIONS } from "../../app/lib/oji/embedding-codec";
-import { planEmbeddingWork } from "../../app/lib/oji/embedding-plan";
+import { planEmbeddingWork } from "../../app/lib/oji/embedding-codec";
 import { embeddingVersionStatement, readEmbeddingSources, readVersion } from "../../app/lib/oji/embeddings.server";
 import { syntheticEmbedding } from "../../app/lib/oji/synthetic-embedding";
-import { buildSeedStatements } from "../../scripts/seed/seed-sql.ts";
-import { SYNTHETIC_SEED_EXTRAS } from "../../scripts/seed/synthetic.ts";
+import { buildSeedStatements, syntheticEmbeddingStatements, syntheticReviewStatements } from "../../scripts/seed/seed-sql.ts";
+import { SYNTHETIC_REVIEWS, SYNTHETIC_SEED_EXTRAS } from "../../scripts/seed/synthetic.ts";
 import { syncOjiEmbeddings } from "../../workers/oji-embeddings-sync";
 
 const SEED_TIME = new Date("2026-12-06T03:00:00.000Z");
@@ -168,5 +168,20 @@ describe("syncOjiEmbeddings", () => {
     expect(vectors[0]).toHaveLength(OJI_EMBEDDING_DIMENSIONS);
     // workerd の時計は I/O の間しか進まないので、値は目安（大きく超えたら気づくように緩く置く）
     expect(Date.now() - started).toBeLessThan(5_000);
+  });
+});
+
+describe("合成データのベクトル（scripts/seed/seed-sql.ts の syntheticEmbeddingStatements。tasks.md T016a）", () => {
+  it("全店と合成のクチコミにベクトルが入り、版が上がり、定期処理が作り直すものが無い", async () => {
+    const statements = [...syntheticReviewStatements(), ...(await syntheticEmbeddingStatements(NOW))];
+    await env.DB.batch(statements.map((statement) => env.DB.prepare(statement)));
+    expect(await count("oji_shop_embeddings")).toBe(SHOP_COUNT);
+    expect(await count("oji_review_embeddings")).toBe(SYNTHETIC_REVIEWS.length);
+    expect(await version()).toBe(1);
+    const plan = await planEmbeddingWork(await readEmbeddingSources(env.DB));
+    expect(plan).toEqual({ items: [], orphanReviewIds: [] });
+    // 2回流しても同じ行
+    await env.DB.batch((await syntheticEmbeddingStatements(NOW)).map((statement) => env.DB.prepare(statement)));
+    expect(await count("oji_shop_embeddings")).toBe(SHOP_COUNT);
   });
 });

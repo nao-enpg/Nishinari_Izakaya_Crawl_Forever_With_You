@@ -8,7 +8,9 @@
     "app/lib/auth/name-rules.ts",
     "app/lib/db-datetime.ts",
     "app/lib/google-places.ts",
-    "app/lib/tag-categories.ts"
+    "app/lib/tag-categories.ts",
+    "app/lib/oji/embedding-codec.ts",
+    "app/lib/oji/synthetic-embedding.ts"
   ],
   "compilerOptions": {
     "composite": true,
