@@ -36,7 +36,7 @@ function makeDeps(options: {
     apiKey: "apiKey" in options ? options.apiKey : FAKE_KEY,
     now: NOW,
     print: (line) => printed.push(line),
-    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+    fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       if (!url.endsWith("/models/gemini-embedding-2:batchEmbedContents")) throw new Error(`想定していない宛先: ${url}`);
       expect(new Headers(init?.headers).get("x-goog-api-key")).toBe(FAKE_KEY);

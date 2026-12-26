@@ -93,7 +93,7 @@ describe("syncOjiEmbeddings", () => {
     await insertReview(5001, SYNTHETIC_SEED_EXTRAS[0]!.izakayaId, "安くてうまい");
     stubEmbeddings();
     const result = await syncOjiEmbeddings({ db: env.DB, apiKey: FAKE_KEY, now: NOW, log, batchSize: 100 });
-    expect(result).toEqual({ ok: true, created: SHOP_COUNT + 1, deleted: 0, remaining: 0 });
+    expect(result).toEqual({ ok: true, made: SHOP_COUNT + 1, removed: 0, remaining: 0 });
     expect(await count("oji_shop_embeddings")).toBe(SHOP_COUNT);
     expect(await count("oji_review_embeddings")).toBe(1);
     expect(await version()).toBe(1);
@@ -103,7 +103,7 @@ describe("syncOjiEmbeddings", () => {
   it("1回に batchSize 件まで。残りは次の回", async () => {
     stubEmbeddings();
     const first = await syncOjiEmbeddings({ db: env.DB, apiKey: FAKE_KEY, now: NOW, log, batchSize: 3 });
-    expect(first).toEqual({ ok: true, created: 3, deleted: 0, remaining: SHOP_COUNT - 3 });
+    expect(first).toEqual({ ok: true, made: 3, removed: 0, remaining: SHOP_COUNT - 3 });
     expect(calls[0]).toHaveLength(3);
     await syncOjiEmbeddings({ db: env.DB, apiKey: FAKE_KEY, now: NOW, log, batchSize: 3 });
     expect(await count("oji_shop_embeddings")).toBe(6);
@@ -114,7 +114,7 @@ describe("syncOjiEmbeddings", () => {
     await syncOjiEmbeddings({ db: env.DB, apiKey: FAKE_KEY, now: NOW, log, batchSize: 100 });
     calls = [];
     const result = await syncOjiEmbeddings({ db: env.DB, apiKey: FAKE_KEY, now: NOW, log, batchSize: 100 });
-    expect(result).toEqual({ ok: true, created: 0, deleted: 0, remaining: 0 });
+    expect(result).toEqual({ ok: true, made: 0, removed: 0, remaining: 0 });
     expect(calls).toHaveLength(0);
     expect(await version()).toBe(1);
   });
@@ -126,7 +126,7 @@ describe("syncOjiEmbeddings", () => {
     await env.DB.prepare(`UPDATE izakayas SET description = '紹介を書き換えた' WHERE id = ?1`).bind(shop).run();
     calls = [];
     const result = await syncOjiEmbeddings({ db: env.DB, apiKey: FAKE_KEY, now: NOW, log, batchSize: 100 });
-    expect(result.created).toBe(1);
+    expect(result.made).toBe(1);
     expect(calls[0]![0]).toContain("紹介を書き換えた");
   });
 
@@ -139,11 +139,11 @@ describe("syncOjiEmbeddings", () => {
     await insertReview(5001, SYNTHETIC_SEED_EXTRAS[0]!.izakayaId, "ひみつの本文");
     stubEmbeddings({ fail: true });
     const result = await syncOjiEmbeddings({ db: env.DB, apiKey: FAKE_KEY, now: NOW, log, batchSize: 100 });
-    expect(result).toEqual({ ok: false, created: 0, deleted: 0, remaining: SHOP_COUNT + 1 });
+    expect(result).toEqual({ ok: false, made: 0, removed: 0, remaining: SHOP_COUNT + 1 });
     expect(logs).toHaveLength(1);
     const line = JSON.parse(logs[0]!) as Record<string, unknown>;
     expect(line).toMatchObject({ type: "scheduled", job: "oji-embeddings", ok: false, reason: "failed" });
-    expect(Object.keys(line).sort()).toEqual(["created", "deleted", "job", "ms", "ok", "reason", "remaining", "type"]);
+    expect(Object.keys(line).sort()).toEqual(["job", "made", "ms", "ok", "reason", "remaining", "removed", "type"]);
     expect(logs[0]).not.toContain("ひみつ");
     expect(logs[0]).not.toContain("5001");
     expect(await version()).toBe(0);

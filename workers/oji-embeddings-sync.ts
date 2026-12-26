@@ -3,7 +3,7 @@
 // - ハッシュが変わった・ベクトルが無い店とクチコミを、1回に 20 件まで batchEmbedContents で作る（店 → クチコミ、番号の小さい順）。
 //   元のクチコミが無くなった行は消す。どれかを変えたら同じ batch() で版を上げる。変わりが無ければ埋め込みを呼ばない
 // - 例外を外に投げない。埋め込み・D1 の失敗は ok: false の1行で終える（エラーの文・店の番号・本文・ベクトルは出さない。FR-025）
-// - ログは1回に1行の JSON（type・job・ok・created・deleted・remaining・reason・ms）
+// - ログは1回に1行の JSON（type・job・ok・made・removed・remaining・reason・ms）
 import { embedBatch } from "~/lib/oji/embedding-client.server";
 import { planEmbeddingWork } from "~/lib/oji/embedding-codec";
 import {
@@ -20,9 +20,9 @@ export type EmbeddingsSyncLog = {
   job: "oji-embeddings";
   ok: boolean;
   /** 作った・作り直したベクトルの数 */
-  created: number;
+  made: number;
   /** 消した行の数（元のクチコミが無い行） */
-  deleted: number;
+  removed: number;
   /** この回で作らずに残った数（次の回に作る） */
   remaining: number;
   /** 失敗の種類（ok のときは無し） */
@@ -40,7 +40,7 @@ export type EmbeddingsSyncInput = {
   batchSize?: number;
 };
 
-export type EmbeddingsSyncResult = { ok: boolean; created: number; deleted: number; remaining: number };
+export type EmbeddingsSyncResult = { ok: boolean; made: number; removed: number; remaining: number };
 
 export async function syncOjiEmbeddings({
   db,
@@ -52,7 +52,7 @@ export async function syncOjiEmbeddings({
 }: EmbeddingsSyncInput): Promise<EmbeddingsSyncResult> {
   const startedAt = clock();
   const finish = (result: EmbeddingsSyncResult, reason?: EmbeddingsSyncLog["reason"]): EmbeddingsSyncResult => {
-    const line: EmbeddingsSyncLog = { type: "scheduled", job: "oji-embeddings", ok: result.ok, created: result.created, deleted: result.deleted, remaining: result.remaining, ms: 0 };
+    const line: EmbeddingsSyncLog = { type: "scheduled", job: "oji-embeddings", ok: result.ok, made: result.made, removed: result.removed, remaining: result.remaining, ms: 0 };
     if (reason !== undefined) line.reason = reason;
     line.ms = clock() - startedAt;
     log(JSON.stringify(line));
@@ -63,7 +63,7 @@ export async function syncOjiEmbeddings({
   try {
     plan = await planEmbeddingWork(await readEmbeddingSources(db));
   } catch {
-    return finish({ ok: false, created: 0, deleted: 0, remaining: 0 }, "db");
+    return finish({ ok: false, made: 0, removed: 0, remaining: 0 }, "db");
   }
 
   const batch = plan.items.slice(0, batchSize);
@@ -77,12 +77,12 @@ export async function syncOjiEmbeddings({
     );
     if (!embedded.ok) {
       // 埋め込みが失敗しても、消し損ねの行だけは消す
-      const deleted = await deleteOrphans(db, plan.orphanReviewIds, now);
-      return finish({ ok: false, created: 0, deleted: deleted ?? 0, remaining: plan.items.length }, embedded.reason);
+      const removed = await deleteOrphans(db, plan.orphanReviewIds, now);
+      return finish({ ok: false, made: 0, removed: removed ?? 0, remaining: plan.items.length }, embedded.reason);
     }
     vectors = embedded.vectors;
   }
-  if (batch.length === 0 && plan.orphanReviewIds.length === 0) return finish({ ok: true, created: 0, deleted: 0, remaining: 0 });
+  if (batch.length === 0 && plan.orphanReviewIds.length === 0) return finish({ ok: true, made: 0, removed: 0, remaining: 0 });
 
   const statements: D1PreparedStatement[] = [];
   batch.forEach((item, index) => {
@@ -97,12 +97,12 @@ export async function syncOjiEmbeddings({
   statements.push(bumpEmbeddingVersionStatement(db, now));
   try {
     const results = await db.batch(statements);
-    const deleted = results
+    const removed = results
       .slice(batch.length, batch.length + plan.orphanReviewIds.length)
       .reduce((sum, result) => sum + (result.meta.changes ?? 0), 0);
-    return finish({ ok: true, created: batch.length, deleted, remaining: remainingAfter });
+    return finish({ ok: true, made: batch.length, removed, remaining: remainingAfter });
   } catch {
-    return finish({ ok: false, created: 0, deleted: 0, remaining: plan.items.length }, "db");
+    return finish({ ok: false, made: 0, removed: 0, remaining: plan.items.length }, "db");
   }
 }
 
