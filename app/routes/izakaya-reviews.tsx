@@ -12,14 +12,15 @@
 //   6. request_id の形（小文字の UUID）が合わなければ invalid
 //   7. 本文と名前の出し方の検証（validateReviewForm）が通らなければ validation と reasons
 //   8. 書く（createReview。1つの batch()。載せている店・二重送信・1日の上限は書く文の条件）
+//   9. F25: 作ったら waitUntil で、おぢの検索用のベクトルを作る（応答は待たせない。失敗しても成功の応答）
 // - 書いた人（新しく作る行の持ち主）は、セッションのユーザー（userContext）だけ。要求の値（user_id・表示名など）は読まない。名前で出すときの表示名は、
 //   書く文の中で DB の今の名前を写す（FR-015）
 // - 応答は値（JSON）だけ。303 と Cookie の知らせ（flash）は使わない。応答に、書いた人の番号・Google の ID・作った時刻・クチコミの番号・request_id・本文を入れない（FR-009）
 // - ログの項目を足さない。本文・表示名・番号・request_id をログにも例外の文にも出さない（FR-019。値は bind で渡すので、D1 の失敗の文に本文は入らない）。
 //   D1 の失敗（例外）は捕まえずに投げる（F1 の 500 のエラーページ。clientAction が server の値にする）
-// - 今の時刻は1回だけ取り、日本時間の日付と日時の両方に使う（createReview に渡す）
+// - 今の時刻は1回だけ取り、日本時間の日付と日時の両方に使う（createReview に渡す。F25 のベクトルの作った日時にも使う）
 // - clientAction: 通信とサーバーの失敗を、投げずに { ok: false, error } の値で返す（F7 の runServerAction）
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import { data } from "react-router";
 
 import type { Route } from "./+types/izakaya-reviews";
@@ -27,7 +28,8 @@ import { runServerAction } from "~/lib/action-failure";
 import { userContext } from "~/lib/auth/user-context";
 import { parseId } from "~/lib/izakaya-search";
 import { readReviewCreateRequest } from "~/lib/reviews-request.server";
-import { createReview, type CreateReviewOutcome } from "~/lib/reviews.server";
+import { embedNewReview } from "~/lib/oji/review-embedding.server";
+import { createReviewWithId, type CreateReviewOutcome } from "~/lib/reviews.server";
 import { isReviewRequestId, validateReviewForm } from "~/lib/reviews/rules";
 
 /** GET・HEAD は、いつも 404 */
@@ -65,14 +67,19 @@ export async function action({ request, context }: Route.ActionArgs) {
   if (!validated.ok) return data({ ok: false as const, error: "validation" as const, reasons: validated.reasons }, { status: 422 });
 
   // 8. 書く（持ち主はセッションのユーザーだけ。今の時刻は1回だけ取る）
-  const outcome = await createReview(env.DB, {
+  const now = new Date();
+  const { outcome, reviewId } = await createReviewWithId(env.DB, {
     userId: user.id,
     izakayaId,
     requestId: body.requestId,
     display: validated.value.display,
     body: validated.value.body,
-    now: new Date(),
+    now,
   });
+  // 9. F25: 作ったら、応答の後におぢの検索用のベクトルを作る（失敗しても書く操作は成功のまま。specs/025-oji-rag の research.md R-05）
+  if (outcome === "created" && reviewId !== null) {
+    waitUntil(embedNewReview({ db: env.DB, apiKey: (env as Env & GeminiSecretEnv).GEMINI_API_KEY, reviewId, now }));
+  }
   if (outcome === "created" || outcome === "duplicate") return data({ ok: true as const });
   const { error, status } = OUTCOME_RESPONSES[outcome];
   return data({ ok: false as const, error }, { status });

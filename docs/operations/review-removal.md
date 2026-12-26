@@ -51,21 +51,24 @@ pnpm exec wrangler d1 execute DB --env production --remote --command "SELECT day
 
 ## 4. 消す
 
+F25（`specs/025-oji-rag/` の data-model の 4）から、西成おぢの検索用のベクトル（`oji_review_embeddings`）がクチコミを参照している。参照の付いたクチコミは先にベクトルの行を消さないと消せない（連鎖削除は使わない。憲法 II）ので、**ベクトルの行を消す文 → ベクトルの版を上げる文 → クチコミを消す文**の3つを、この順で1回の `--command` に入れて流す。
+
 ```sh
-pnpm exec wrangler d1 execute DB --env production --remote --command "DELETE FROM izakaya_reviews WHERE id = 700123 AND izakaya_id = 4 RETURNING id"
+pnpm exec wrangler d1 execute DB --env production --remote --command "DELETE FROM oji_review_embeddings WHERE review_id = 700123 AND izakaya_id = 4; UPDATE oji_embedding_state SET version = version + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now') WHERE id = 1; DELETE FROM izakaya_reviews WHERE id = 700123 AND izakaya_id = 4 RETURNING id"
 ```
 
-- `700123` と `4`（店の番号）は合成の例。3 で見つけたクチコミの番号と、その店の番号に替える（店の番号も条件に入れ、番号を打ち間違えても別の店のクチコミは消えないようにする）。番号を間違えると別のクチコミが消えて戻せないので、流す前に番号をもう一度見る。
-- 結果に番号が1行出れば消えた。0 行なら、その番号のクチコミはもう無い（本人が先に消したなど）。
+- `700123` と `4`（店の番号）は合成の例。3つの文の両方の番号（クチコミの番号は2か所、店の番号も2か所）を、3 で見つけたクチコミの番号と、その店の番号に替える（店の番号も条件に入れ、番号を打ち間違えても別の店のクチコミは消えないようにする）。番号を間違えると別のクチコミが消えて戻せないので、流す前に番号をもう一度見る。
+- 結果に番号が1行出れば消えた。0 行なら、その番号のクチコミはもう無い（本人が先に消したなど）。版を上げる文は、0 行のときに流れても害は無い（おぢがベクトルを読み直すだけ）。
+- ベクトルの行がまだ無い（書いてすぐで、作る前だった）ときも、同じ文でよい（1つ目の文が0行になるだけ）。
 - 消すと、その人のその日の1日の数（10 件まで）が1つ減る（その日に残っているクチコミで数えるため）。
 - 店を非表示にしても、クチコミは消えない（店を戻せばまた出る）。店ごと消したいときも、この手順で1件ずつ消す。
 
 ## 5. 確かめる
 
-1. 行が無いこと（0 が出る）:
+1. クチコミとベクトルの行が無いこと（どちらも 0 が出る）:
 
    ```sh
-   pnpm exec wrangler d1 execute DB --env production --remote --command "SELECT COUNT(*) AS n FROM izakaya_reviews WHERE id = 700123"
+   pnpm exec wrangler d1 execute DB --env production --remote --command "SELECT (SELECT COUNT(*) FROM izakaya_reviews WHERE id = 700123) AS reviews, (SELECT COUNT(*) FROM oji_review_embeddings WHERE review_id = 700123) AS vectors"
    ```
 
 2. 店の詳細を開き直し、そのクチコミが消え、「クチコミ X」と節の件数が1つ減ったこと。
@@ -75,6 +78,6 @@ pnpm exec wrangler d1 execute DB --env production --remote --command "DELETE FRO
 
 - 見た本文・名前・番号を、PR・Issue・リポジトリの記録・Claude とのチャットに写さない。記録に残すのは、消した件数と合否だけ（`docs/staging-checks.md` と同じ書き方）。
 - 3 の乱用の記録は Nao の手元にだけ置き、本文を写さない。
-- 消す文は1件ずつ、番号と店で指す（`WHERE id = <番号> AND izakaya_id = <店の番号>`）。番号の無い条件（店や日付だけ）で消さない。
+- 消す文は1件ずつ、番号と店で指す（`WHERE id = <番号> AND izakaya_id = <店の番号>`。ベクトルの行は `WHERE review_id = <番号> AND izakaya_id = <店の番号>`）。番号の無い条件（店や日付だけ）で消さない。
 - この手順のほかに、クチコミの行を変える文を流さない（本文の書き換えはしない。編集の機能も無い）。
 - 書いた人のユーザーの行は消さない。ユーザーを消す機能は今は無く、作るときは先にその人のクチコミの行を消す（`docs/architecture.md` の 14 節）。

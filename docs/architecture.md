@@ -542,11 +542,11 @@ F2 で作って確かめた（`specs/002-data-migration/`。比較と理由は r
 | --- | --- | --- |
 | 詳細の一覧と件数（`reviewListStatements`） | 詳細の `batch()`（店・タグ）に2文を足す: `COUNT(*)` と、新しい順（`ORDER BY id DESC`）の 50 件（`LIMIT`）。自分の行かは文の中で決め（`CASE WHEN user_id = ?2 THEN id END`）、`user_id`・他人の行の番号・`request_id`・`created_at` は選ばない | 見ている人の番号はログインしていなければ `0`（どの行にも当たらない）。店の文が0行なら 404（クチコミの文の結果は使わない） |
 | 書く（`createReview`） | `batch()` の1回に3文: 条件をすべて文の中に持つ `INSERT … SELECT … ON CONFLICT (user_id, request_id) DO NOTHING RETURNING id`（載せている店・同じ人の同じ `request_id` の行が無い・その人のその日〈日本時間〉に残っている行が 10 未満）と、作れなかったときの理由を分ける2つの `SELECT`（同じ `request_id` の行・載せている店か） | 持ち主はログイン中のユーザー。表示名は同じ文の中で `users.name` から写す（要求の値の名前は読まない）。結果は `created`・`duplicate`（1回目と同じ成功）・`conflict`・`not_found`・`limited` |
-| 本人が消す（`removeOwnReview`） | `DELETE FROM izakaya_reviews WHERE id = ?1 AND user_id = ?2 RETURNING id` の1文。行ごと消す | 他人の・無い・もう消した番号は0行で、どれも同じ 404 |
+| 本人が消す（`removeOwnReview`） | `batch()` の1回に3文（F25）: おぢのベクトルの行を消す文（本人の行だけ）→ ベクトルの版を上げる文 → `DELETE FROM izakaya_reviews WHERE id = ?1 AND user_id = ?2 RETURNING id`。行ごと消す | 他人の・無い・もう消した番号は0行で、どれも同じ 404 |
 
 - **1日の上限**（1人1日10件。`REVIEW_DAILY_LIMIT`）は、その日（日本時間。`app/lib/oji/day-jst.ts` の `dayJst`）に書いて**残っている行**の数で数える。消したクチコミは行ごと無いので数えず、消せば枠が戻る（S-03 の D）。読んでから書く形にせず、書く文の条件で守る（D1 は文を1つずつ流すので、1つの文の中の数え上げと書き込みの間にほかの書き込みは入らない。一意の索引は同時に届いた2つの守り）。経路は今の時刻を1回だけ取り、日付と日時の両方に使う。
-- **消したクチコミは行ごと消す**（物理削除。本人も運営も。S-03 の D）。消した印の列も、後から消す定期の処理も無い。行を変える文は無い（編集は作らない）ので、`updated_at` は作ったときの日時のまま。`izakaya_reviews` を参照するテーブルは無い。店を非表示にしても、クチコミの行は消さない（店を戻せばまた出る）。
-- **運営が消す**のは管理の画面でなく、手順書 [operations/review-removal.md](operations/review-removal.md) で Nao の PC から `DELETE FROM izakaya_reviews WHERE id = <番号>` を流す。乱用の調べに要るときだけ、消す前にそのクチコミの日付と、同じ人が書いて残っているクチコミの件数を記録する（書いた人の番号そのもの・本文・名前は記録に写さない）。
+- **消したクチコミは行ごと消す**（物理削除。本人も運営も。S-03 の D）。消した印の列も、後から消す定期の処理も無い。行を変える文は無い（編集は作らない）ので、`updated_at` は作ったときの日時のまま。`izakaya_reviews` を参照するのは、西成おぢの検索用のベクトル（`oji_review_embeddings`。F25）だけで、消すときは同じ `batch()` で先にベクトルの行を消す。店を非表示にしても、クチコミの行は消さない（店を戻せばまた出る）。
+- **運営が消す**のは管理の画面でなく、手順書 [operations/review-removal.md](operations/review-removal.md) で Nao の PC から、ベクトルの行を消す文・版を上げる文・`DELETE FROM izakaya_reviews WHERE id = <番号>` の3つをこの順に流す（F25）。乱用の調べに要るときだけ、消す前にそのクチコミの日付と、同じ人が書いて残っているクチコミの件数を記録する（書いた人の番号そのもの・本文・名前は記録に写さない）。
 - **ユーザーを消す機能は今は無い**。作るときは、`izakaya_reviews.user_id` の参照が `NO ACTION` なので、先にその人のクチコミの行を消す（か、書いた人の結び付けを外す）文を、ユーザーの行を消す文より前に同じ `batch()` に入れる（F23 の plan の「見送ったこと」）。
 
 ### チェックインの読み書き（F24。`specs/024-izakaya-checkins/`。data-model.md の 3、research.md R-04・R-05・R-14）

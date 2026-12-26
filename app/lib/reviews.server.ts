@@ -84,6 +84,17 @@ const LISTED_SQL = `SELECT 1 AS listed FROM izakayas WHERE id = ?1 AND hidden = 
  * 載せていない店なら not_found、ほかは limited
  */
 export async function createReview(db: Pick<D1Database, "prepare" | "batch">, input: CreateReviewInput): Promise<CreateReviewOutcome> {
+  return (await createReviewWithId(db, input)).outcome;
+}
+
+/**
+ * createReview と同じ。作ったときは、作った行の番号も返す（F25: 書いた後におぢの検索用のベクトルを作るため。specs/025-oji-rag の research.md R-05）。
+ * 番号はサーバーの中だけで使い、応答には入れない（FR-009）
+ */
+export async function createReviewWithId(
+  db: Pick<D1Database, "prepare" | "batch">,
+  input: CreateReviewInput,
+): Promise<{ outcome: CreateReviewOutcome; reviewId: number | null }> {
   const day = dayJst(input.now);
   const at = toDbDateTime(input.now);
   const [insertResult, sameRequestResult, listedResult] = await db.batch([
@@ -91,11 +102,12 @@ export async function createReview(db: Pick<D1Database, "prepare" | "batch">, in
     db.prepare(SAME_REQUEST_SQL).bind(input.userId, input.requestId),
     db.prepare(LISTED_SQL).bind(input.izakayaId),
   ]);
-  if (insertResult!.results.length > 0) return "created";
+  const inserted = (insertResult!.results as { id: number }[])[0];
+  if (inserted !== undefined) return { outcome: "created", reviewId: inserted.id };
   const same = (sameRequestResult!.results as { id: number; izakaya_id: number }[])[0];
-  if (same !== undefined) return same.izakaya_id === input.izakayaId ? "duplicate" : "conflict";
-  if (listedResult!.results.length === 0) return "not_found";
-  return "limited";
+  if (same !== undefined) return { outcome: same.izakaya_id === input.izakayaId ? "duplicate" : "conflict", reviewId: null };
+  if (listedResult!.results.length === 0) return { outcome: "not_found", reviewId: null };
+  return { outcome: "limited", reviewId: null };
 }
 
 /** 消す文の結果。他人の行・無い番号・もう消した番号は、どれも同じ not_found（あるかどうかを明かさない） */
