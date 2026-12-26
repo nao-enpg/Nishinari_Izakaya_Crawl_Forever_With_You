@@ -102,7 +102,7 @@ model OjiFreeTurn {
 
 ## 4. 主な文
 
-- **往復を取る（2・3回目）**: `UPDATE oji_consultations SET free_turn = ?3, updated_at = ?4 WHERE id = ?1 AND user_id = ?2 AND kind = 'free' AND status = 'in_progress' AND free_turn = ?3 - 1 AND texts_cleared_at IS NULL`。変わった行が0なら、相談を読み直して 404・409 `expired`・409 `conflict` を分ける。
+- **往復を取る（2・3回目）**: `UPDATE oji_consultations SET free_turn = ?3 WHERE id = ?1 AND user_id = ?2 AND kind = 'free' AND status = 'in_progress' AND free_turn = ?3 - 1 AND texts_cleared_at IS NULL AND gemini_calls < ?4`（?4 は1つの相談で生成を呼べる回数の上限 10）。`updated_at` は答えを書いたときだけ進める（往復を取る・失敗で戻す・1回目の失敗では進めない。1時間は最後に答えた往復から数える。独立レビューの指摘）。往復を書く `batch()` の回数とトークンの UPDATE は、往復の行を書けたときだけ当たる（書けなければ失敗の処理が1回だけ足す）。変わった行が0なら、相談を読み直して 404・409 `expired`・409 `conflict` を分ける。
 - **往復を書く**: `INSERT INTO oji_free_turns (…) SELECT … WHERE EXISTS (SELECT 1 FROM oji_consultations WHERE id = ?1 AND user_id = ?2 AND free_turn = ?3 AND texts_cleared_at IS NULL)` → すすめた店（`position` は相談の中の `MAX(position) + 1` から。今の `recordOthers` と同じ）→ 相談の回数・トークン・状態の UPDATE（同じ条件）。1回の `batch()`。往復の行ができなかったら 409 `expired`。
 - **文を消す（新しい相談のとき）**: 行を作る文より前に、`UPDATE oji_free_turns SET question = NULL, reply = NULL WHERE consultation_id IN (SELECT id FROM oji_consultations WHERE user_id = ?1 AND kind = 'free' AND texts_cleared_at IS NULL AND request_id <> ?2)` → `UPDATE oji_recommendations SET reason = '' WHERE consultation_id IN (同じ)` → `UPDATE oji_consultations SET texts_cleared_at = ?3 WHERE user_id = ?1 AND kind = 'free' AND texts_cleared_at IS NULL AND request_id <> ?2`。新しい相談の行を作る文と同じ `batch()`（最後の文で条件の行が変わるので、この順）。上限で断った試みでも消す。
 - **文を消す（3往復目・1時間）**: 同じ3文を、その相談の番号（3往復目）か `updated_at < ?（1時間前）`（毎時の定期処理・2・3回目を受けたとき）の条件にしたもの。

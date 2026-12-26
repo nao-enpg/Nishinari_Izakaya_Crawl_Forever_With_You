@@ -79,7 +79,9 @@ export function ojiFreeNextState(
     }
   }
   const firstTurn = previous.consultationId === null;
-  const retry = firstTurn ? { requestId: newRequestId() } : {};
+  // 1回目の失敗は requestId を作り直す（同じ値で送り直すと、失敗した相談への 409 になるため）。ただし通信の失敗・時間切れは、
+  // サーバーが答えを書き終えているかもしれないので同じ値のまま（送り直すと書いた答えが返る。まだ途中なら 409 で、そのとき作り直す）
+  const retry = firstTurn && result.kind !== "network" ? { requestId: newRequestId() } : {};
   if (result.kind === "response" && isRecord(result.body)) {
     if (result.status === 400 && result.body.error === "invalid") return { ...settled, ...retry, notice: { kind: "invalid" } };
     if (result.status === 409 && result.body.error === "expired") return { ...settled, notice: { kind: "expired" } };
@@ -202,6 +204,7 @@ export function OjiFreeView({
   const idPrefix = useId();
   const [draft, setDraft] = useState("");
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const newChatRef = useRef<HTMLButtonElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const turnCount = state.turns.length;
   // 答えが届いたら欄を空にし、会話の最後へ流す（失敗のときは欄の文を残す）
@@ -218,6 +221,13 @@ export function OjiFreeView({
 
   const terminal = state.notice?.kind === "expired" || state.notice?.kind === "conflict";
   const finished = state.turnsLeft === 0 && turnCount > 0;
+  // 欄と「送る」が消えたら、フォーカスを「新しく相談する」へ移す（シートの外へ落とさない）。戻って開いたときは移さない
+  const ended = terminal || finished;
+  const endedBefore = useRef(ended);
+  useEffect(() => {
+    if (ended && !endedBefore.current) newChatRef.current?.focus();
+    endedBefore.current = ended;
+  }, [ended]);
   const showForm = !terminal && !finished;
   const count = countGraphemes(draft.trim());
   const valid = normalizeFreeQuestion(draft).ok;
@@ -267,7 +277,7 @@ export function OjiFreeView({
       {state.notice !== null && <OjiFreeNoticeView t={t} notice={state.notice} />}
       {finished && !terminal && <p className="self-start rounded-[20px] rounded-tl-sm bg-muted px-4 py-3">{t.oji.free.finished}</p>}
       {(terminal || finished) && (
-        <Button type="button" variant="outline" size="lg" className="h-11 self-start px-4" onClick={onNewChat}>
+        <Button ref={newChatRef} type="button" variant="outline" size="lg" className="h-11 self-start px-4" onClick={onNewChat}>
           {t.oji.free.new_chat}
         </Button>
       )}

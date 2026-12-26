@@ -7,6 +7,8 @@
 // おまかせの選択肢（サーバーが最後に足す）、おすすめの種類（pick は1店、others は0〜3店）を足した。足した項目を求めないときは F10 のまま
 import { z } from "zod";
 
+import { OJI_FREE_REPLY_MAX } from "~/lib/oji/limits";
+
 /** 質問（first・next）の答え。next では greeting は null。reaction は反応を求めたときだけある（F11。合わなければ null） */
 export type OjiQuestionOutput = { greeting: string | null; question: string; choices: string[]; reaction?: string | null };
 /**
@@ -199,7 +201,7 @@ export function parseRecommendOutput(
 export type OjiFreeOutput = { reply: string; picks: { id: number; reason: string }[] };
 
 /** reply の上限（コードポイント。超えたら切らずに失敗） */
-const FREE_REPLY_MAX = 600;
+const FREE_REPLY_MAX = OJI_FREE_REPLY_MAX;
 /** reply に入れてはいけないもの（改行は段落に使ってよいので、改行のほかの制御文字だけを止める） */
 const FREE_REPLY_FORBIDDEN = /http|www\.|[<>]|[\u0000-\u0009\u000B-\u001F\u007F-\u009F]|[\u202A-\u202E\u2066-\u2069]/iu;
 

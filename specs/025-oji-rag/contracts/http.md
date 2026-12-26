@@ -24,7 +24,7 @@ F10 の共通の決まり（POST だけ、JSON の本文、`userContext` で 401
 
 - `question` は research.md R-03 で整えて 1〜200 書記素。外れたら 400 `invalid`（Gemini を呼ばない。数えない）。ほかの名前の項目も `invalid`。
 - 1回目は、今の `POST /oji/consultations` と同じ確かめ（載せている店が0件なら 503 `no_izakayas`・回数の上限で 429 `limited`）で、`kind = 'free'` の相談を作って数える。ベクトルが0件なら、行を作らず数えずに 503 `resting`（FR-021）。
-- 1回目の二重送信（同じ `requestId`）: 行を作らない。1往復目が記録済みで文が消えていなければその答えを 200 で返す（Gemini を呼ばない。`sources` は空）。文が消えていれば 409 `expired`、処理中か失敗した相談なら 409 `conflict`。
+- 1回目の二重送信（同じ `requestId`）: 行を作らない。1往復目が記録済みで文が消えていなければその答えを 200 で返す（Gemini を呼ばない。`sources` は空）。文が消えていれば 409 `expired`、処理中か失敗した相談なら 409 `conflict`。画面は、1回目が通信の失敗・時間切れのときは同じ `requestId` のまま送り直す（サーバーが答えを書き終えていれば、その答えが返る）。ほかの失敗と 409 `conflict` では `requestId` を作り直す。
 - 確かめの順: 401 → CSRF → 本文（400）→ 持ち主（404）→ 文が消えた・最後の往復から1時間（409 `expired`。1時間のときはこの要求で文を消す）→ 状態と往復の番号（409 `conflict`）。往復は1つの文で先に取り、同時の二重送信は片方だけが Gemini を呼ぶ（data-model の 4）。
 
 | 場合 | 応答 |
@@ -32,6 +32,7 @@ F10 の共通の決まり（POST だけ、JSON の本文、`userContext` で 401
 | 答えられた | 200 `{ ok: true, kind: "free_answer", consultationId, turn, reply, izakayas: [{ id, name, reason }]（0〜3）, plans: [{ id, name }], sources: [{ title, uri }]（Google マップを使ったときだけ1件以上。ほかは空）, turnsLeft: 0〜2 }` |
 | 2・3回目で、その人の自由に聞く相談が無い・ほかの人の相談 | 404 `not_found` |
 | `turn` が次の往復の番号でない（二重送信・4回目・終わった相談） | 409 `conflict` |
+| 1つの相談で Gemini の生成を呼んだ回数が上限（`OJI_FREE_GEMINI_CALLS_MAX` = 10。2・3回目の失敗は数えないので、わざと失敗させて呼び続けられないように）に達した後の2・3回目 | 409 `conflict` |
 | 2・3回目で、文がもう消えている（`texts_cleared_at` がある） | 409 `expired`（Gemini を呼ばない。シートは「新しく相談」を案内） |
 | 埋め込みか生成の失敗 | 502 `failed`・504 `timeout`・503 `resting`（1回目は相談を `failed` に。2・3回目は `in_progress` のまま、往復の番号を進めない） |
 

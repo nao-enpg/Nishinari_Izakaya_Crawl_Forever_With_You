@@ -149,13 +149,19 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
     let locale: "ja" | "en";
     let history: { question: string; reply: string }[] = [];
     let previous: PreviousTurn[] = [];
+    // 1回目は始める前に読んだ材料を使い回す（D1 を2度読まない）
+    let firstSources: Awaited<ReturnType<typeof readFreeSources>> | null = null;
+    let firstRows: Awaited<ReturnType<typeof loadEmbeddingRows>> | null = null;
 
     if (body.turn === 1) {
       locale = body.locale;
       if (!(await hasListedIzakayas(env.DB))) return respond({ ok: false, error: "no_izakayas" }, 503, "no_izakayas");
       // ベクトルが1つも無い（デプロイの直後など）: 相談を作らず数えずに休み（FR-021）
       const probe = await readFreeSources(env.DB, user.id);
-      if ((await loadEmbeddingRows(env.DB, probe.version)).length === 0) return respond({ ok: false, error: "resting" }, 503, "resting");
+      const probeRows = await loadEmbeddingRows(env.DB, probe.version);
+      if (probeRows.length === 0) return respond({ ok: false, error: "resting" }, 503, "resting");
+      firstSources = probe;
+      firstRows = probeRows;
 
       const started = await startConsultation(env.DB, { userId: user.id, requestId: body.requestId, locale, now, kind: "free" });
       if (started.kind === "limited") {
@@ -178,7 +184,8 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
             izakayas: first.picks,
             plans: probe.plans,
             sources: [],
-            turnsLeft: OJI_FREE_TURN_MAX - 1,
+            // 2往復目が先に進んでいても、今の残りを返す
+            turnsLeft: Math.max(0, OJI_FREE_TURN_MAX - read.freeTurn),
           },
           200,
           "ok",
@@ -212,8 +219,8 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
     }
 
     // 探す材料（載せている店・旅程表・版）と、質問の埋め込み
-    const sources = await readFreeSources(env.DB, user.id);
-    const rows = await loadEmbeddingRows(env.DB, sources.version);
+    const sources = firstSources ?? (await readFreeSources(env.DB, user.id));
+    const rows = firstRows ?? (await loadEmbeddingRows(env.DB, sources.version));
     if (rows.length === 0) return await fail("resting");
     const text = queryText(
       question,

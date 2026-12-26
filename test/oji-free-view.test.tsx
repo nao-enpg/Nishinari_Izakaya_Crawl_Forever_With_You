@@ -3,11 +3,12 @@
 // 状態ごとの部品（サーバーの描画）と、応答から次の状態を作る純粋な関数を確かめる。送る・戻るの流れは E2E（e2e/oji-free.spec.ts）。合成データだけを使う。
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OjiFreeView, ojiFreeInitialState, ojiFreeNextState } from "../app/components/oji-free-view";
 import type { OjiFreeState, OjiPostResult } from "../app/components/oji-sheet";
 import { LOCALES, messages, type Locale } from "../app/i18n";
+import { installFakeDom, mount, type FakeDocument } from "./helpers/fake-dom";
 
 const REQUEST_ID = "11111111-1111-4111-8111-111111111111";
 const NEW_ID = "22222222-2222-4222-8222-222222222222";
@@ -90,6 +91,12 @@ describe("応答から次の状態を作る（contracts/http.md の 2）", () =>
     expect(next.notice).toEqual(notice);
   });
 
+  it("1回目の通信の失敗・時間切れは requestId を変えない（サーバーが書き終えていれば、送り直しで書いた答えが返る）", () => {
+    const next = ojiFreeNextState(sending(ojiFreeInitialState(REQUEST_ID)), "q", { kind: "network" }, () => NEW_ID) as OjiFreeState;
+    expect(next.requestId).toBe(REQUEST_ID);
+    expect(next.notice).toEqual({ kind: "error", reason: "network" });
+  });
+
   it("1回目の conflict は失敗の知らせ（新しい requestId で送り直せる）", () => {
     const next = ojiFreeNextState(sending(ojiFreeInitialState(REQUEST_ID)), "q", fail(409, { ok: false, error: "conflict" }), () => NEW_ID) as OjiFreeState;
     expect(next.notice).toEqual({ kind: "error", reason: "failed" });
@@ -165,5 +172,43 @@ describe("自由に聞くの画面（contracts/screens.md の 2）", () => {
     const html = render({ ...answered(), notice: { kind: "error", reason: "timeout" } });
     expect(html).toContain('role="alert"');
     expect(html).toContain("<textarea");
+  });
+});
+
+describe("フォーカス（contracts/screens.md の 2）", () => {
+  let document: FakeDocument;
+  beforeEach(() => {
+    ({ document } = installFakeDom());
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const view = (state: OjiFreeState) => (
+    <MemoryRouter initialEntries={["/izakayas?locale=ja"]}>
+      <OjiFreeView state={state} t={messages.ja} thinkingPhrase="合成の待つ間の一言" onSend={() => {}} onNewChat={() => {}} />
+    </MemoryRouter>
+  );
+
+  it("始めは質問の欄にフォーカス", async () => {
+    const mounted = await mount(document, view(ojiFreeInitialState(REQUEST_ID)));
+    expect(document.activeElement).toBe(mounted.container.findAll("textarea")[0]);
+  });
+
+  it("3往復目の答えで欄が消えたら、「新しく相談する」へフォーカスを移す（独立レビューの指摘）", async () => {
+    const state = { ...answered(), turnsLeft: 1 };
+    const mounted = await mount(document, view(state));
+    await mounted.rerender(view({ ...state, turnsLeft: 0 }));
+    const button = mounted.container.findAll("button").find((b) => b.textContent === messages.ja.oji.free.new_chat);
+    expect(button).toBeDefined();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("expired の知らせでも、「新しく相談する」へフォーカスを移す", async () => {
+    const state = answered();
+    const mounted = await mount(document, view(state));
+    await mounted.rerender(view({ ...state, notice: { kind: "expired" } }));
+    const button = mounted.container.findAll("button").find((b) => b.textContent === messages.ja.oji.free.new_chat);
+    expect(document.activeElement).toBe(button);
   });
 });

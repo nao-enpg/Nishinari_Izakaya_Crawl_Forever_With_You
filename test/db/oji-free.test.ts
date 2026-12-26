@@ -14,7 +14,7 @@ import {
   releaseFreeTurn,
   type OjiFreeSpend,
 } from "../../app/lib/oji/free.server";
-import { OJI_USER_DAILY_LIMIT } from "../../app/lib/oji/limits";
+import { OJI_FREE_GEMINI_CALLS_MAX, OJI_USER_DAILY_LIMIT } from "../../app/lib/oji/limits";
 import { buildSeedStatements } from "../../scripts/seed/seed-sql.ts";
 import { SYNTHETIC_SEED_EXTRAS } from "../../scripts/seed/synthetic.ts";
 
@@ -198,6 +198,51 @@ describe("文を消す", () => {
     expect(await record(id, 2)).toBe(false);
     expect(await turns(id)).toEqual([{ turn_no: 1, question: null, reply: null }]);
     expect(await recommendations(id)).toEqual([]);
+  });
+
+  it("消した後に往復を書けなかったときは、使った分も状態も書かない（呼ぶ側の失敗の処理が1回だけ足す。独立レビューの指摘）", async () => {
+    const id = await startFree();
+    await record(id, 1);
+    const before = await consultation(id);
+    await claimFreeTurn(env.DB, { consultationId: id, userId: USER, turn: 2, now: LATER });
+    await startConsultation(env.DB, { userId: USER, requestId: newRequestId(), locale: "ja", now: LATER });
+    expect(await record(id, 2)).toBe(false);
+    const after = await consultation(id);
+    expect(after.gemini_calls).toBe(before.gemini_calls);
+    expect(after.input_tokens).toBe(before.input_tokens);
+    expect(after.status).toBe("in_progress");
+  });
+
+  it("3往復目を書けなかったときは finished にしない", async () => {
+    const id = await startFree();
+    await record(id, 1);
+    await claimFreeTurn(env.DB, { consultationId: id, userId: USER, turn: 2, now: LATER });
+    await record(id, 2, { now: LATER });
+    await claimFreeTurn(env.DB, { consultationId: id, userId: USER, turn: 3, now: LATER });
+    await startConsultation(env.DB, { userId: USER, requestId: newRequestId(), locale: "ja", now: LATER });
+    expect(await record(id, 3, { now: LATER })).toBe(false);
+    expect((await consultation(id)).status).toBe("in_progress");
+  });
+
+  it("往復を取っても、失敗で戻しても updated_at は進まない（1時間は最後に答えた往復から数える）", async () => {
+    const id = await startFree();
+    await record(id, 1);
+    const answeredAt = (await consultation(id)).updated_at;
+    expect(await claimFreeTurn(env.DB, { consultationId: id, userId: USER, turn: 2, now: LATER })).toBe(true);
+    await releaseFreeTurn(env.DB, { consultationId: id, userId: USER, turn: 2, spend: SPEND, now: LATER });
+    const after = await consultation(id);
+    expect(after.updated_at).toBe(answeredAt);
+    expect(after.free_turn).toBe(1);
+    expect(after.gemini_calls).toBe(2);
+  });
+
+  it("1つの相談で Gemini を呼んだ回数が上限に達したら、2・3回目を取れない（わざと失敗させて呼び続けられない）", async () => {
+    const id = await startFree();
+    await record(id, 1);
+    await env.DB.prepare(`UPDATE oji_consultations SET gemini_calls = ?2 WHERE id = ?1`).bind(id, OJI_FREE_GEMINI_CALLS_MAX).run();
+    expect(await claimFreeTurn(env.DB, { consultationId: id, userId: USER, turn: 2, now: LATER })).toBe(false);
+    await env.DB.prepare(`UPDATE oji_consultations SET gemini_calls = ?2 WHERE id = ?1`).bind(id, OJI_FREE_GEMINI_CALLS_MAX - 1).run();
+    expect(await claimFreeTurn(env.DB, { consultationId: id, userId: USER, turn: 2, now: LATER })).toBe(true);
   });
 
   it("1時間を過ぎた相談の文を、その相談の番号か updated_at の条件で消す", async () => {

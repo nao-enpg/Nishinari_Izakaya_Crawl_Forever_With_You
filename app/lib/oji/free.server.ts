@@ -6,6 +6,7 @@
 // - 利用者の文・答えの文・店の番号・相談の番号をログに出さない（FR-025）
 import { toDbDateTime } from "../db-datetime";
 import type { OjiUsage } from "./consultations.server";
+import { OJI_FREE_GEMINI_CALLS_MAX } from "./limits";
 
 type Db = Pick<D1Database, "prepare" | "batch">;
 
@@ -112,12 +113,15 @@ export async function readFreeConsultation(db: Db, args: { consultationId: numbe
  * 取れたら true（同時の二重送信は片方だけが取れる）
  */
 export async function claimFreeTurn(db: Db, args: { consultationId: number; userId: number; turn: 2 | 3; now: Date }): Promise<boolean> {
+  // updated_at は答えを書いたときだけ進める（1時間は最後に答えた往復から数える。失敗した試みで延ばさない）。
+  // 1つの相談で Gemini を呼べる回数に上限を置く（2・3回目の失敗は回数に数えないので、わざと失敗させて呼び続けられないように）
   const result = await db
     .prepare(
-      `UPDATE oji_consultations SET free_turn = ?3, updated_at = ?4 ` +
-        `WHERE id = ?1 AND user_id = ?2 AND kind = 'free' AND status = 'in_progress' AND free_turn = ?3 - 1 AND texts_cleared_at IS NULL`,
+      `UPDATE oji_consultations SET free_turn = ?3 ` +
+        `WHERE id = ?1 AND user_id = ?2 AND kind = 'free' AND status = 'in_progress' AND free_turn = ?3 - 1 AND texts_cleared_at IS NULL ` +
+        `AND gemini_calls < ?4`,
     )
-    .bind(args.consultationId, args.userId, args.turn, toDbDateTime(args.now))
+    .bind(args.consultationId, args.userId, args.turn, OJI_FREE_GEMINI_CALLS_MAX)
     .run();
   return (result.meta.changes ?? 0) > 0;
 }
@@ -125,24 +129,33 @@ export async function claimFreeTurn(db: Db, args: { consultationId: number; user
 /** 1往復で使ったもの（回数とトークン。失敗した往復も足す） */
 export type OjiFreeSpend = { geminiCalls: number; usage: OjiUsage; embedCalls: number; embedChars: number; mapsCalls: number };
 
-function spendStatement(db: Db, args: { consultationId: number; userId: number; spend: OjiFreeSpend; now: Date; extraSet?: string; extraWhere?: string }) {
+/**
+ * 使った回数とトークンを足す文。touch のときだけ updated_at（?9）を進める（答えを書いたときだけ。1時間は最後に答えた往復から数える）。
+ * extraWhere で ?10 を使うときは extraBind に値を渡す（touch のときだけ）
+ */
+function spendStatement(
+  db: Db,
+  args: { consultationId: number; userId: number; spend: OjiFreeSpend; now: Date; touch: boolean; extraSet?: string; extraWhere?: string; extraBind?: unknown },
+) {
+  const binds: unknown[] = [
+    args.consultationId,
+    args.userId,
+    args.spend.geminiCalls,
+    args.spend.usage.inputTokens,
+    args.spend.usage.outputTokens,
+    args.spend.embedCalls,
+    args.spend.embedChars,
+    args.spend.mapsCalls,
+  ];
+  if (args.touch) binds.push(toDbDateTime(args.now));
+  if (args.touch && args.extraBind !== undefined) binds.push(args.extraBind);
   return db
     .prepare(
       `UPDATE oji_consultations SET gemini_calls = gemini_calls + ?3, input_tokens = input_tokens + ?4, output_tokens = output_tokens + ?5, ` +
-        `embed_calls = embed_calls + ?6, embed_chars = embed_chars + ?7, maps_calls = maps_calls + ?8, updated_at = ?9${args.extraSet ?? ""} ` +
+        `embed_calls = embed_calls + ?6, embed_chars = embed_chars + ?7, maps_calls = maps_calls + ?8${args.touch ? ", updated_at = ?9" : ""}${args.extraSet ?? ""} ` +
         `WHERE id = ?1 AND user_id = ?2${args.extraWhere ?? ""}`,
     )
-    .bind(
-      args.consultationId,
-      args.userId,
-      args.spend.geminiCalls,
-      args.spend.usage.inputTokens,
-      args.spend.usage.outputTokens,
-      args.spend.embedCalls,
-      args.spend.embedChars,
-      args.spend.mapsCalls,
-      toDbDateTime(args.now),
-    );
+    .bind(...binds);
 }
 
 /**
@@ -185,11 +198,15 @@ export async function recordFreeTurn(
     );
   }
   statements.push(
+    // 往復の行を書けたときだけ足す（書けなければ、呼ぶ側の失敗の処理〈settle〉が1回だけ足す。二重に数えない）
     spendStatement(db, {
       consultationId: args.consultationId,
       userId: args.userId,
       spend: args.spend,
       now: args.now,
+      touch: true,
+      extraWhere: ` AND EXISTS (SELECT 1 FROM oji_free_turns WHERE consultation_id = ?1 AND turn_no = ?10 AND question IS NOT NULL)`,
+      extraBind: args.turn,
       ...(args.final ? { extraSet: `, status = 'finished'` } : {}),
     }),
   );
@@ -206,7 +223,7 @@ export async function releaseFreeTurn(db: Db, args: { consultationId: number; us
     db
       .prepare(`UPDATE oji_consultations SET free_turn = ?3 - 1 WHERE id = ?1 AND user_id = ?2 AND kind = 'free' AND free_turn = ?3`)
       .bind(args.consultationId, args.userId, args.turn),
-    spendStatement(db, { consultationId: args.consultationId, userId: args.userId, spend: args.spend, now: args.now }),
+    spendStatement(db, { consultationId: args.consultationId, userId: args.userId, spend: args.spend, now: args.now, touch: false }),
   ]);
 }
 
@@ -217,6 +234,7 @@ export async function failFreeConsultation(db: Db, args: { consultationId: numbe
     userId: args.userId,
     spend: args.spend,
     now: args.now,
+    touch: false,
     extraSet: `, status = CASE WHEN status = 'in_progress' THEN 'failed' ELSE status END`,
   }).run();
 }

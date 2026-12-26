@@ -4,6 +4,7 @@
 import { env } from "cloudflare:workers";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { startConsultation } from "../app/lib/oji/consultations.server";
 import { syntheticEmbedding } from "../app/lib/oji/synthetic-embedding";
 import { resetEmbeddingCacheForTest } from "../app/lib/oji/embeddings.server";
 import * as askRoute from "../app/routes/oji-ask";
@@ -174,6 +175,27 @@ describe("1回目", () => {
     expect(geminiCalls).toHaveLength(1);
   });
 
+  it("1往復目がまだ途中（答えを書く前）の同じ requestId の送り直しは 409 conflict で、Gemini を呼ばない", async () => {
+    stubApis();
+    const requestId = newRequestId();
+    await startConsultation(env.DB, { userId: MARKED_USER.id, requestId, locale: "ja", now: NOW, kind: "free" });
+    const again = await runRouteAction(askRoute.action, askFirst("静かな店", requestId), MARKED_USER);
+    expect(again.response.status).toBe(409);
+    expect(again.json).toEqual({ ok: false, error: "conflict" });
+    expect(geminiCalls).toHaveLength(0);
+  });
+
+  it("同じ requestId の送り直しの turnsLeft は、今の残り（2往復目が進んでいれば 1）", async () => {
+    stubApis();
+    const requestId = newRequestId();
+    const first = await runRouteAction(askRoute.action, askFirst("静かな店", requestId), MARKED_USER);
+    const id = (first.json as { consultationId: number }).consultationId;
+    await runRouteAction(askRoute.action, askNext(id, 2, "もう少し安い店"), MARKED_USER);
+    const again = await runRouteAction(askRoute.action, askFirst("静かな店", requestId), MARKED_USER);
+    expect(again.response.status).toBe(200);
+    expect((again.json as { turnsLeft: number }).turnsLeft).toBe(1);
+  });
+
   it("埋め込みの失敗は 502 failed で、相談は failed（使った分は足す）", async () => {
     stubApis({ embed: { status: 500 } });
     const outcome = await runRouteAction(askRoute.action, askFirst("静かな店"), MARKED_USER);
@@ -301,6 +323,16 @@ describe("Google マップ（US3）", () => {
     expect(expectOneOjiLine(outcome)).toMatchObject({ maps: true, fallback: true });
     const id = (outcome.json as { consultationId: number }).consultationId;
     expect(await consultation(id)).toMatchObject({ gemini_calls: 2, maps_calls: 1 });
+  });
+
+  it("道具つきの答えが読めない（禁止の文字を含む）ときも、道具を外して1回だけ呼び直す", async () => {
+    const name = SHOP_NAMES.get(NAMED_SHOP)!;
+    stubApis({ gemini: (index) => (index === 0 ? { output: { reply: "詳しくは http://example.com を見てネ", picks: [] } } : {}) });
+    const outcome = await runRouteAction(askRoute.action, askFirst(`${name}って開いてる？`), MARKED_USER);
+    expect(outcome.response.status).toBe(200);
+    expect(geminiCalls).toHaveLength(2);
+    expect(JSON.parse(geminiCalls[1]!.body)).not.toHaveProperty("tools");
+    expect(expectOneOjiLine(outcome)).toMatchObject({ fallback: true });
   });
 
   it("経過が 5 秒を超えていたら呼び直さない", async () => {
