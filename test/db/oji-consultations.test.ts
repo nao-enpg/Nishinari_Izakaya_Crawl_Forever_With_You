@@ -32,7 +32,7 @@ const DAY = "2026-12-16";
 const PREVIOUS_DAY = "2026-12-15";
 const USAGE = { inputTokens: 3000, outputTokens: 190 };
 
-const OJI_TABLES = ["oji_recommendations", "oji_consultation_turns", "oji_consultations"];
+const OJI_TABLES = ["oji_free_turns", "oji_recommendations", "oji_consultation_turns", "oji_consultations"];
 const TABLES = [...OJI_TABLES, "izakaya_reviews", "sessions", "favorites", "plan_items", "izakaya_tags", "plans", "users", "izakayas", "tags", "db_meta", "sqlite_sequence"];
 
 let uuidCounter = 0;
@@ -628,6 +628,12 @@ describe("記録の列（FR-022、SC-006）", () => {
       "kind",
       "variety_json",
       "others_count",
+      // F25 で足した列（specs/025-oji-rag の data-model の 2。マイグレーション 0009）
+      "free_turn",
+      "maps_calls",
+      "embed_calls",
+      "embed_chars",
+      "texts_cleared_at",
     ]);
   });
 });

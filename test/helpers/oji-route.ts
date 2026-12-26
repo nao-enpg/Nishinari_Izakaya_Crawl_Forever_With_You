@@ -39,8 +39,9 @@ export const MARKED_USER: SessionUser = { id: MARKED_USER_ID, name: MARKED_USER_
 export const USER_1: SessionUser = { id: 1, name: "合成ユーザー1" };
 export const USER_2: SessionUser = { id: 2, name: "合成ユーザー2" };
 
-export const OJI_TABLES = ["oji_recommendations", "oji_consultation_turns", "oji_consultations"];
-const TABLES = [...OJI_TABLES, "izakaya_reviews", "sessions", "favorites", "plan_items", "izakaya_tags", "plans", "users", "izakayas", "tags", "db_meta", "sqlite_sequence"];
+// F25: 自由に聞くの往復（oji_free_turns）は相談を参照するので先に消す。ベクトルはクチコミと店を参照するので、クチコミ・店より先に消す
+export const OJI_TABLES = ["oji_free_turns", "oji_recommendations", "oji_consultation_turns", "oji_consultations"];
+const TABLES = [...OJI_TABLES, "oji_review_embeddings", "oji_shop_embeddings", "izakaya_reviews", "sessions", "favorites", "plan_items", "izakaya_tags", "plans", "users", "izakayas", "tags", "db_meta", "sqlite_sequence"];
 
 const mutableEnv = env as unknown as Record<string, string | undefined>;
 const originalKey = mutableEnv.GEMINI_API_KEY;
