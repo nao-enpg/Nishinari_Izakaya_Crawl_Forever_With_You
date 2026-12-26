@@ -123,7 +123,7 @@ describe("自由に聞くの画面（contracts/screens.md の 2）", () => {
     expect(html).toContain("whitespace-pre-wrap");
     expect(html).toContain("合成の答えだヨ\n2行目");
     expect(html).toContain(messages.ja.oji.free.sources_lead);
-    expect(html).toContain('<span translate="no" class="whitespace-nowrap font-normal">Google Maps</span>');
+    expect(html).toContain('<span translate="no" class="whitespace-nowrap font-normal text-white">Google Maps</span>');
     expect(html).toMatch(/<a href="https:\/\/maps\.google\.com\/\?cid=3" target="_blank" rel="noopener noreferrer"[^>]*>架空酒場いち<\/a>/);
     expect(html.match(/<article/g)).toHaveLength(1);
     expect(html).toContain("あと2回聞けます");

@@ -88,7 +88,9 @@
 				"FIREBASE_AUTH_DOMAIN": "nishinari-stg.firebaseapp.com",
 				"MAPS_MAP_ID": "f304d08dd99631ced95330ec",
 				// キーは secret。手元は .dev.vars、staging と本番はマージの後に Nao が入れる
-				"GEMINI_MODEL": "gemini-3.5-flash-lite"
+				"GEMINI_MODEL": "gemini-3.5-flash-lite",
+				// 「自由に聞く」の考える量（F25 の S-05。staging だけで low と medium を比べる。本番には置かない〈low〉）
+				"GEMINI_THINKING_LEVEL": "low"
 			},
 			"d1_databases": [
 				{

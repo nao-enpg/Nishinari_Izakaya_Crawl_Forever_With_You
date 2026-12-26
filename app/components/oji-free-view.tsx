@@ -4,7 +4,8 @@
 //   カード0〜3枚〈おすすめのカードと同じ部品〉）、残りの往復、質問の欄（複数行・n/200）と「送る」
 // - 送っている間は欄と「送る」を押せない（aria-disabled。フォーカスをシートの外へ落とさない）。失敗しても欄の文は残す
 // - 3往復目の後は欄を出さず、「この相談はここまでだヨ…」と「新しく相談する」。expired・conflict も「新しく相談する」
-// - 出典の行: 前置きの一文、<span translate="no">Google Maps</span>（訳さない・1行・太さ 400・12〜16px・灰で 4.5:1）、出典の題のリンク（新しいタブ）
+// - 出典の行: 前置きの一文、<span translate="no">Google Maps</span>（訳さない・1行・太さ 400・14px・白〈暗い地で 4.5:1 を超える Google の決まりの色〉）、
+//   出典の題のリンク（新しいタブ）
 import { useEffect, useId, useRef, useState } from "react";
 
 import { FLASH_STYLES } from "~/components/flash-message";
@@ -126,10 +127,11 @@ export function OjiEntryView({ t, onPick, onFree }: { t: Messages; onPick: () =>
 function OjiMapsSources({ t, sources }: { t: Messages; sources: OjiFreeTurn["sources"] }) {
   if (sources.length === 0) return null;
   return (
-    <div data-oji-sources="" className="flex flex-col gap-1 text-sm text-[#5E5E5E] dark:text-[#C4C4C4]">
+    <div data-oji-sources="" className="flex flex-col gap-1 text-sm text-muted-foreground">
       <p>{t.oji.free.sources_lead}</p>
       <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        <span translate="no" className="whitespace-nowrap font-normal">
+        {/* 「Google Maps」は Google の決まりの色（白・#1F1F1F・#5E5E5E）のうち、暗い地で 4.5:1 を超える白にする */}
+        <span translate="no" className="whitespace-nowrap font-normal text-white">
           Google Maps
         </span>
         {sources.map((source) => (
