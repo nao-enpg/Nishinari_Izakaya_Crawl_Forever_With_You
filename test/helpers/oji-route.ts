@@ -263,7 +263,7 @@ export function expectOneOjiLine(outcome: RouteOutcome, forbidden: string[] = []
   const line = outcome.ojiLines[0]!;
   const log = JSON.parse(line) as Record<string, unknown>;
   for (const key of Object.keys(log)) {
-    expect(["type", "step", "result", "geminiStatus", "ms", "inputTokens", "outputTokens"], key).toContain(key);
+    expect(["type", "step", "result", "geminiStatus", "ms", "inputTokens", "outputTokens", "maps", "sources", "fallback"], key).toContain(key);
   }
   for (const value of [String(MARKED_USER_ID), MARKED_USER_NAME, MARKED_SESSION, MARKED_CSRF, MARKED_EMAIL, "consultationId", ...forbidden]) {
     expect(line.includes(value), `ログに ${value}`).toBe(false);

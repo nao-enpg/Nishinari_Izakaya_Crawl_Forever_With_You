@@ -1,0 +1,318 @@
+// 自由に聞くの口（app/routes/oji-ask.ts）の結合テスト（specs/025-oji-rag の contracts/http.md の 2・3、research.md R-03・R-04・S-01・S-02、
+// spec FR-004〜FR-013・FR-018・FR-019・FR-021〜FR-026、tasks.md T022・T030）。
+// ローカルの D1（合成データと合成のベクトル）で action を直接呼ぶ。埋め込みと Gemini は fetch の差し替え（想定の宛先のほかは失敗にする）。
+import { env } from "cloudflare:workers";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { syntheticEmbedding } from "../app/lib/oji/synthetic-embedding";
+import { resetEmbeddingCacheForTest } from "../app/lib/oji/embeddings.server";
+import * as askRoute from "../app/routes/oji-ask";
+import { syntheticEmbeddingStatements } from "../scripts/seed/seed-sql.ts";
+import { SYNTHETIC_SEED_DATASET, SYNTHETIC_SEED_EXTRAS } from "../scripts/seed/synthetic.ts";
+import {
+  clearOjiTables,
+  ENDPOINT,
+  expectNoUserValuesSent,
+  expectOneOjiLine,
+  jsonRequest,
+  MARKED_USER,
+  newRequestId,
+  NOW,
+  resetOjiRouteTest,
+  restoreOjiRouteTest,
+  runRouteAction,
+  USER_2,
+  type CapturedGemini,
+} from "./helpers/oji-route";
+
+const EMBED_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:embedContent";
+const LISTED = SYNTHETIC_SEED_EXTRAS.filter((e) => !e.hidden && e.placeId !== null).map((e) => e.izakayaId);
+const SHOP_NAMES = new Map(SYNTHETIC_SEED_DATASET.izakayas.map((shop) => [shop.id, shop.name] as const));
+/** 3文字以上の店名の、載せている店（店名で Google マップの道具を付ける確かめ） */
+const NAMED_SHOP = LISTED.find((id) => Array.from((SHOP_NAMES.get(id) ?? "").replace(/\s/g, "")).length >= 3)!;
+
+type Reply = { reply: string; picks: { id: number; reason: string }[] };
+type GeminiPlan = { status?: number; output?: unknown; grounding?: unknown; throwTimeout?: boolean };
+
+let geminiCalls: CapturedGemini[] = [];
+let embedCalls = 0;
+
+/** 埋め込みと生成の差し替え。gemini は呼ばれた順の番号（0 から）で答えを決める */
+function stubApis(options: { embed?: { status?: number }; gemini?: (index: number) => GeminiPlan } = {}): void {
+  geminiCalls = [];
+  embedCalls = 0;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url === EMBED_URL) {
+      embedCalls += 1;
+      if ((options.embed?.status ?? 200) !== 200) return new Response("no", { status: options.embed!.status });
+      const body = JSON.parse(String(init?.body)) as { content: { parts: { text: string }[] } };
+      return Response.json({ embedding: { values: syntheticEmbedding(body.content.parts[0]!.text) } });
+    }
+    if (url !== ENDPOINT) throw new Error(`想定の外の宛先: ${url}`);
+    geminiCalls.push({ url, method: init?.method, headers: [...new Headers(init?.headers).entries()], body: String(init?.body ?? "") });
+    const plan = options.gemini?.(geminiCalls.length - 1) ?? {};
+    if (plan.throwTimeout === true) throw new DOMException("timeout", "TimeoutError");
+    if ((plan.status ?? 200) !== 200) return new Response("no", { status: plan.status });
+    const sent = JSON.parse(geminiCalls.at(-1)!.body) as { contents: { parts: { text: string }[] }[] };
+    const ids = [...sent.contents[0]!.parts[0]!.text.matchAll(/番号 (\d+)｜/g)].map((m) => Number(m[1]));
+    const output: Reply = (plan.output as Reply | undefined) ?? { reply: "ここがええヨ", picks: ids.slice(0, 2).map((id) => ({ id, reason: "合う" })) };
+    return Response.json({
+      candidates: [
+        {
+          content: { role: "model", parts: [{ text: JSON.stringify(output) }] },
+          finishReason: "STOP",
+          ...(plan.grounding !== undefined ? { groundingMetadata: plan.grounding } : {}),
+        },
+      ],
+      usageMetadata: { promptTokenCount: 5000, candidatesTokenCount: 300, thoughtsTokenCount: 100 },
+    });
+  });
+}
+
+function askFirst(question: string, requestId = newRequestId(), locale: "ja" | "en" = "ja") {
+  return jsonRequest("/oji/ask", { requestId, locale, turn: 1, question });
+}
+function askNext(consultationId: number, turn: 2 | 3, question: string) {
+  return jsonRequest("/oji/ask", { consultationId, turn, question });
+}
+
+type Row = Record<string, unknown>;
+async function consultation(id: number): Promise<Row> {
+  return (await env.DB.prepare(`SELECT * FROM oji_consultations WHERE id = ?1`).bind(id).first<Row>())!;
+}
+async function freeTurns(id: number): Promise<Row[]> {
+  return (await env.DB.prepare(`SELECT turn_no, question, reply, maps_used FROM oji_free_turns WHERE consultation_id = ?1 ORDER BY turn_no`).bind(id).all<Row>()).results;
+}
+
+beforeEach(async () => {
+  await resetOjiRouteTest();
+  await env.DB.batch((await syntheticEmbeddingStatements(NOW)).map((statement) => env.DB.prepare(statement)));
+  resetEmbeddingCacheForTest();
+});
+
+afterEach(() => {
+  restoreOjiRouteTest();
+});
+
+afterAll(async () => {
+  await clearOjiTables();
+  await env.DB.batch(["oji_review_embeddings", "oji_shop_embeddings"].map((t) => env.DB.prepare(`DELETE FROM "${t}"`)));
+});
+
+describe("確かめ", () => {
+  it("ログインしていなければ 401（ログの oji 行なし）", async () => {
+    stubApis();
+    const outcome = await runRouteAction(askRoute.action, askFirst("静かな店"), null);
+    expect(outcome.response.status).toBe(401);
+    expect(outcome.ojiLines).toHaveLength(0);
+  });
+
+  it("本文の誤り（JSON でない・ほかの名前・201 文字・空白だけ・4,096 バイト超え）は 400 invalid で Gemini を呼ばない", async () => {
+    stubApis();
+    const bad = [
+      jsonRequest("/oji/ask", "not json", { contentType: "text/plain" }),
+      jsonRequest("/oji/ask", { requestId: newRequestId(), locale: "ja", turn: 1, question: "x", extra: 1 }),
+      askFirst("あ".repeat(201)),
+      askFirst("   "),
+      jsonRequest("/oji/ask", { requestId: newRequestId(), locale: "ja", turn: 1, question: "あ".repeat(1500) }),
+    ];
+    for (const request of bad) {
+      const outcome = await runRouteAction(askRoute.action, request, MARKED_USER);
+      expect(outcome.response.status).toBe(400);
+      expect(outcome.json).toEqual({ ok: false, error: "invalid" });
+    }
+    expect(geminiCalls).toHaveLength(0);
+    expect(embedCalls).toBe(0);
+  });
+});
+
+describe("1回目", () => {
+  it("相談を作って数え、埋め込み1回・生成1回（道具なし）で答える", async () => {
+    stubApis();
+    const outcome = await runRouteAction(askRoute.action, askFirst("静かに飲める立ち呑みある？"), MARKED_USER);
+    expect(outcome.response.status).toBe(200);
+    const body = outcome.json as Record<string, unknown>;
+    expect(body).toMatchObject({ ok: true, kind: "free_answer", turn: 1, reply: "ここがええヨ", sources: [], turnsLeft: 2 });
+    const izakayas = body.izakayas as { id: number; name: string; reason: string }[];
+    expect(izakayas).toHaveLength(2);
+    for (const shop of izakayas) {
+      expect(LISTED).toContain(shop.id);
+      expect(shop.name).toBe(SHOP_NAMES.get(shop.id));
+    }
+    expect(Array.isArray(body.plans)).toBe(true);
+    expect(embedCalls).toBe(1);
+    expect(geminiCalls).toHaveLength(1);
+    expect(JSON.parse(geminiCalls[0]!.body)).not.toHaveProperty("tools");
+    expectNoUserValuesSent(geminiCalls);
+    const id = body.consultationId as number;
+    expect(await consultation(id)).toMatchObject({ kind: "free", status: "in_progress", counted: 1, free_turn: 1, gemini_calls: 1, embed_calls: 1, maps_calls: 0 });
+    expect(await freeTurns(id)).toEqual([{ turn_no: 1, question: "静かに飲める立ち呑みある？", reply: "ここがええヨ", maps_used: 0 }]);
+    const log = expectOneOjiLine(outcome, ["静かに飲める", "ここがええヨ"]);
+    expect(log).toMatchObject({ step: "ask", result: "ok", maps: false, sources: 0, fallback: false });
+  });
+
+  it("ベクトルが1つも無ければ 503 resting で、相談を作らず数えない", async () => {
+    await env.DB.batch(["oji_review_embeddings", "oji_shop_embeddings"].map((t) => env.DB.prepare(`DELETE FROM "${t}"`)));
+    await env.DB.prepare(`UPDATE oji_embedding_state SET version = version + 1 WHERE id = 1`).run();
+    stubApis();
+    const outcome = await runRouteAction(askRoute.action, askFirst("静かな店"), MARKED_USER);
+    expect(outcome.response.status).toBe(503);
+    expect(outcome.json).toEqual({ ok: false, error: "resting" });
+    expect((await env.DB.prepare(`SELECT COUNT(*) AS n FROM oji_consultations`).first<{ n: number }>())!.n).toBe(0);
+  });
+
+  it("同じ requestId の送り直しは、同じ答えを Gemini を呼ばずに返す", async () => {
+    stubApis();
+    const requestId = newRequestId();
+    const first = await runRouteAction(askRoute.action, askFirst("静かな店", requestId), MARKED_USER);
+    const again = await runRouteAction(askRoute.action, askFirst("静かな店", requestId), MARKED_USER);
+    expect(again.response.status).toBe(200);
+    const a = first.json as Record<string, unknown>;
+    const b = again.json as Record<string, unknown>;
+    expect(b).toMatchObject({ consultationId: a.consultationId, reply: a.reply, izakayas: a.izakayas, sources: [] });
+    expect(geminiCalls).toHaveLength(1);
+  });
+
+  it("埋め込みの失敗は 502 failed で、相談は failed（使った分は足す）", async () => {
+    stubApis({ embed: { status: 500 } });
+    const outcome = await runRouteAction(askRoute.action, askFirst("静かな店"), MARKED_USER);
+    expect(outcome.response.status).toBe(502);
+    const row = (await env.DB.prepare(`SELECT status, embed_calls, gemini_calls FROM oji_consultations`).first<Row>())!;
+    expect(row).toEqual({ status: "failed", embed_calls: 1, gemini_calls: 0 });
+  });
+
+  it("生成の打ち切りは 504 timeout", async () => {
+    stubApis({ gemini: () => ({ throwTimeout: true }) });
+    const outcome = await runRouteAction(askRoute.action, askFirst("静かな店"), MARKED_USER);
+    expect(outcome.response.status).toBe(504);
+    expect(outcome.json).toEqual({ ok: false, error: "timeout" });
+  });
+});
+
+describe("2・3回目", () => {
+  async function started(): Promise<number> {
+    const outcome = await runRouteAction(askRoute.action, askFirst("静かな店"), MARKED_USER);
+    return (outcome.json as { consultationId: number }).consultationId;
+  }
+
+  it("3往復で答え、3往復目で finished にして文を消す。4回目は 409 conflict", async () => {
+    stubApis();
+    const id = await started();
+    const second = await runRouteAction(askRoute.action, askNext(id, 2, "もっと安い店は？"), MARKED_USER);
+    expect(second.json).toMatchObject({ ok: true, turn: 2, turnsLeft: 1 });
+    // 2回目の要求の資料に、前の往復の質問と答えが入る
+    expect(geminiCalls[1]!.body).toContain("1往復目の質問: 静かな店");
+    const third = await runRouteAction(askRoute.action, askNext(id, 3, "ほかには？"), MARKED_USER);
+    expect(third.json).toMatchObject({ ok: true, turn: 3, turnsLeft: 0, reply: "ここがええヨ" });
+    expect(await consultation(id)).toMatchObject({ status: "finished", free_turn: 3, gemini_calls: 3, embed_calls: 3 });
+    expect((await freeTurns(id)).map((turn) => [turn.question, turn.reply])).toEqual([
+      [null, null],
+      [null, null],
+      [null, null],
+    ]);
+    const fourth = await runRouteAction(askRoute.action, askNext(id, 3, "まだある？"), MARKED_USER);
+    expect(fourth.response.status).toBe(409);
+  });
+
+  it("往復の番号の食い違いは 409 conflict、ほかの人の相談は 404", async () => {
+    stubApis();
+    const id = await started();
+    expect((await runRouteAction(askRoute.action, askNext(id, 3, "x"), MARKED_USER)).response.status).toBe(409);
+    expect((await runRouteAction(askRoute.action, askNext(id, 2, "x"), USER_2)).response.status).toBe(404);
+  });
+
+  it("新しい相談で文が消えたら 409 expired（Gemini を呼ばない）", async () => {
+    stubApis();
+    const id = await started();
+    await runRouteAction(askRoute.action, askFirst("べつの相談"), MARKED_USER);
+    const calls = geminiCalls.length;
+    const outcome = await runRouteAction(askRoute.action, askNext(id, 2, "続き"), MARKED_USER);
+    expect(outcome.response.status).toBe(409);
+    expect(outcome.json).toEqual({ ok: false, error: "expired" });
+    expect(geminiCalls).toHaveLength(calls);
+  });
+
+  it("最後の往復から1時間を過ぎたら 409 expired で、この要求で文を消す", async () => {
+    stubApis();
+    const id = await started();
+    vi.setSystemTime(new Date(NOW.getTime() + 61 * 60 * 1000));
+    const outcome = await runRouteAction(askRoute.action, askNext(id, 2, "続き"), MARKED_USER);
+    expect(outcome.json).toEqual({ ok: false, error: "expired" });
+    expect((await consultation(id)).texts_cleared_at).not.toBeNull();
+    expect((await freeTurns(id))[0]).toMatchObject({ question: null, reply: null });
+  });
+
+  it("2回目の生成の失敗では、往復の番号を進めず、もう一度送れる", async () => {
+    stubApis({ gemini: (index) => (index === 1 ? { status: 500 } : {}) });
+    const id = await started();
+    const failed = await runRouteAction(askRoute.action, askNext(id, 2, "続き"), MARKED_USER);
+    expect(failed.response.status).toBe(502);
+    expect(await consultation(id)).toMatchObject({ status: "in_progress", free_turn: 1, gemini_calls: 2 });
+    const retried = await runRouteAction(askRoute.action, askNext(id, 2, "続き"), MARKED_USER);
+    expect(retried.json).toMatchObject({ ok: true, turn: 2 });
+  });
+});
+
+describe("Google マップ（US3）", () => {
+  it("質問に載せている店の店名があれば道具を付け、出典を返す。出典は D1 に保存しない", async () => {
+    const name = SHOP_NAMES.get(NAMED_SHOP)!;
+    stubApis({
+      gemini: () => ({
+        output: { reply: "夜まで開いてるみたいだヨ", picks: [{ id: NAMED_SHOP, reason: "ここ" }] },
+        grounding: { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=123", title: name } }, { maps: { uri: "http://insecure", title: "x" } }] },
+      }),
+    });
+    const outcome = await runRouteAction(askRoute.action, askFirst(`${name}は何時まで？`), MARKED_USER);
+    expect(outcome.response.status).toBe(200);
+    expect(JSON.parse(geminiCalls[0]!.body)).toMatchObject({ tools: [{ googleMaps: {} }] });
+    expect(JSON.parse(geminiCalls[0]!.body)).not.toHaveProperty("toolConfig");
+    const body = outcome.json as { sources: unknown; consultationId: number };
+    expect(body.sources).toEqual([{ uri: "https://maps.google.com/?cid=123", title: name }]);
+    expect(await consultation(body.consultationId)).toMatchObject({ maps_calls: 1, gemini_calls: 1 });
+    expect((await freeTurns(body.consultationId))[0]).toMatchObject({ maps_used: 1 });
+    const dump = JSON.stringify((await env.DB.prepare(`SELECT * FROM oji_free_turns`).all()).results);
+    expect(dump).not.toContain("maps.google.com");
+    expect(expectOneOjiLine(outcome)).toMatchObject({ maps: true, sources: 1, fallback: false });
+  });
+
+  it("店選びの質問には道具を付けない", async () => {
+    stubApis();
+    await runRouteAction(askRoute.action, askFirst("安くて静かな店"), MARKED_USER);
+    expect(JSON.parse(geminiCalls[0]!.body)).not.toHaveProperty("tools");
+  });
+
+  it("前の店を指す言葉と前の往復の店があれば道具を付ける", async () => {
+    stubApis();
+    const first = await runRouteAction(askRoute.action, askFirst("安くて静かな店"), MARKED_USER);
+    const id = (first.json as { consultationId: number }).consultationId;
+    await runRouteAction(askRoute.action, askNext(id, 2, "そこは何時まで？"), MARKED_USER);
+    expect(JSON.parse(geminiCalls[1]!.body)).toMatchObject({ tools: [{ googleMaps: {} }] });
+  });
+
+  it("道具つきが 400 で断られたら、道具を外して1回だけ呼び直す（ログの fallback）", async () => {
+    const name = SHOP_NAMES.get(NAMED_SHOP)!;
+    stubApis({ gemini: (index) => (index === 0 ? { status: 400 } : {}) });
+    const outcome = await runRouteAction(askRoute.action, askFirst(`${name}って開いてる？`), MARKED_USER);
+    expect(outcome.response.status).toBe(200);
+    expect(geminiCalls).toHaveLength(2);
+    expect(JSON.parse(geminiCalls[1]!.body)).not.toHaveProperty("tools");
+    expect((outcome.json as { sources: unknown }).sources).toEqual([]);
+    expect(expectOneOjiLine(outcome)).toMatchObject({ maps: true, fallback: true });
+    const id = (outcome.json as { consultationId: number }).consultationId;
+    expect(await consultation(id)).toMatchObject({ gemini_calls: 2, maps_calls: 1 });
+  });
+
+  it("経過が 5 秒を超えていたら呼び直さない", async () => {
+    const name = SHOP_NAMES.get(NAMED_SHOP)!;
+    stubApis({
+      gemini: () => {
+        vi.setSystemTime(new Date(Date.now() + 6000));
+        return { status: 400 };
+      },
+    });
+    const outcome = await runRouteAction(askRoute.action, askFirst(`${name}って開いてる？`), MARKED_USER);
+    expect(outcome.response.status).toBe(502);
+    expect(geminiCalls).toHaveLength(1);
+  });
+});

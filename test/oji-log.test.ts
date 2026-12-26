@@ -73,6 +73,8 @@ describe("ojiLogLine", () => {
       "server",
       "none",
       "exhausted",
+      // F25（specs/025-oji-rag の contracts/http.md の 2・3）
+      "expired",
     ]);
     for (const result of OJI_LOG_RESULTS) {
       expect(JSON.parse(ojiLogLine({ step: "start", result, ms: 1, inputTokens: 0, outputTokens: 0 })).result).toBe(result);
@@ -147,5 +149,19 @@ describe("ojiLogLine（F11: きまぐれとほかの店も）", () => {
     expect(line).not.toContain("\n");
     expect(Object.keys(JSON.parse(line)).sort()).toEqual(["geminiStatus", "inputTokens", "ms", "outputTokens", "result", "step", "type"]);
     for (const secret of ["合成の前置き", "合成の反応", "合成の題材", "合成の前回", "8642", "round"]) expect(line).not.toContain(secret);
+  });
+});
+
+describe("ojiLogLine（F25 の ask）", () => {
+  it("step が ask のときだけ maps・sources・fallback を outputTokens の後に出す", () => {
+    expect(ojiLogLine({ step: "ask", result: "ok", geminiStatus: 200, ms: 12, inputTokens: 5000, outputTokens: 400, maps: true, sources: 2, fallback: false })).toBe(
+      '{"type":"oji","step":"ask","result":"ok","geminiStatus":200,"ms":12,"inputTokens":5000,"outputTokens":400,"maps":true,"sources":2,"fallback":false}',
+    );
+    expect(ojiLogLine({ step: "ask", result: "invalid", ms: 1, inputTokens: 0, outputTokens: 0 })).toBe(
+      '{"type":"oji","step":"ask","result":"invalid","ms":1,"inputTokens":0,"outputTokens":0,"maps":false,"sources":0,"fallback":false}',
+    );
+    expect(ojiLogLine({ step: "start", result: "ok", ms: 1, inputTokens: 0, outputTokens: 0, maps: true })).toBe(
+      '{"type":"oji","step":"start","result":"ok","ms":1,"inputTokens":0,"outputTokens":0}',
+    );
   });
 });
