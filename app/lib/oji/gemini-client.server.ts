@@ -171,14 +171,17 @@ export function readMapsSources(body: unknown): OjiMapsSource[] {
   return sources;
 }
 
-/** 出典の店（groundingChunks[].maps.placeId。places/{place_id} の形）が、どれも placeIds の店か。出典が無ければ true */
+/**
+ * 出典の店（groundingChunks[].maps.placeId）が、どれも placeIds の店か。出典が無ければ true。
+ * 番号は、本物の応答では place_id のまま（2026-12-27 に確かめた）。公式文書には places/{place_id} とあるので、どちらの形も受ける
+ */
 function onlyAskedPlaces(body: unknown, placeIds: readonly string[]): boolean {
   const chunks = (body as { candidates?: { groundingMetadata?: { groundingChunks?: unknown } }[] } | null)?.candidates?.[0]?.groundingMetadata?.groundingChunks;
   if (!Array.isArray(chunks)) return true;
-  const asked = new Set(placeIds.map((id) => `places/${id}`));
+  const asked = new Set(placeIds);
   return chunks.every((chunk) => {
     const maps = (chunk as { maps?: { placeId?: unknown } } | null)?.maps;
-    return maps === undefined || (typeof maps.placeId === "string" && asked.has(maps.placeId));
+    return maps === undefined || (typeof maps.placeId === "string" && asked.has(maps.placeId.replace(/^places\//, "")));
   });
 }
 

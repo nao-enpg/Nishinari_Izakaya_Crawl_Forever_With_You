@@ -31,8 +31,8 @@ const LISTED = SYNTHETIC_SEED_EXTRAS.filter((e) => !e.hidden && e.placeId !== nu
 const SHOP_NAMES = new Map(SYNTHETIC_SEED_DATASET.izakayas.map((shop) => [shop.id, shop.name] as const));
 /** 3文字以上の店名の、載せている店（店名で Google マップの道具を付ける確かめ） */
 const NAMED_SHOP = LISTED.find((id) => Array.from((SHOP_NAMES.get(id) ?? "").replace(/\s/g, "")).length >= 3)!;
-/** 出典の店の番号の形（places/{place_id}）。place_id は合成データの形 */
-const NAMED_PLACE = `places/synthetic-place-${String(NAMED_SHOP).padStart(4, "0")}`;
+/** 出典の店の番号の形（place_id のまま。2026-12-27 に本物の応答で確かめた）。place_id は合成データの形 */
+const NAMED_PLACE = `synthetic-place-${String(NAMED_SHOP).padStart(4, "0")}`;
 
 type Reply = { reply: string; picks: { id: number; reason: string }[] };
 type GeminiPlan = { status?: number; output?: unknown; grounding?: unknown; throwTimeout?: boolean };
@@ -375,7 +375,7 @@ describe("Google マップ（US3）", () => {
 
   // 2026-12-27 の staging で、同じ名前の別の店の定休日を出典つきで答えた
   it("出典が聞かれた店と違う店（同じ名前の別の店）なら、その文章を使わず、サイトだけの答えを返す", async () => {
-    const other = { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=999", title: name, placeId: "places/other-place" } }] };
+    const other = { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=999", title: name, placeId: "other-place" } }] };
     stubApis({ gemini: () => base, maps: () => ({ output: "水曜日が休みだヨ", grounding: other }) });
     const outcome = await runRouteAction(askRoute.action, askFirst(`${name}の定休日は？`), MARKED_USER);
     expect(outcome.json).toMatchObject({ reply: "サイトだけの答えだヨ", sources: [] });
