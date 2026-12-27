@@ -715,7 +715,7 @@ const SCROLL_PADDING = 16;
 
 /**
  * キーボードが出ている間のシートの形。中身は見えている範囲（area）にちょうど収め、地だけをその下（キーボードの裏）へ画面1つ分のばす
- * （iPhone のキーボードは透けたり角が丸かったりして、裏の一覧がのぞくため）
+ * （Android など、固定の要素がキーボードの裏まで描かれる端末のため。iPhone は切られるので、後ろのページを useKeyboardCover で消す）
  */
 function keyboardSheetStyle(area: KeyboardArea): React.CSSProperties {
   return { top: area.top, bottom: "auto", height: `calc(${area.height}px + 100vh)`, paddingBottom: "100vh" };
