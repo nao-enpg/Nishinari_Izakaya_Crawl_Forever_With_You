@@ -48,7 +48,7 @@ export async function action({ request, context, params }: Route.ActionArgs) {
   if (reviewId === null) return data({ ok: false as const, error: "not_found" as const }, { status: 404 });
 
   // 6. 消す（持ち主の条件は文の中。他人の・無い・もう消した番号は 0 行で not_found）
-  const outcome = await removeOwnReview(env.DB, { userId: user.id, reviewId });
+  const outcome = await removeOwnReview(env.DB, { userId: user.id, reviewId, now: new Date() });
   if (outcome === "removed") return data({ ok: true as const });
   return data({ ok: false as const, error: "not_found" as const }, { status: 404 });
 }

@@ -1,4 +1,4 @@
-# 進捗（2026-12-26 時点）
+# 進捗（2026-12-27 時点）
 
 詳細な工程は [plan.md](plan.md)（v0.6.6）、機能の分け方と順番は [../ROADMAP.md](../ROADMAP.md)。このファイルは、作業を再開するときの入口。
 
@@ -227,6 +227,7 @@ T15 の手順（テイクアウトで保存済みリストの CSV を作り、`p
 | T30 | [#96](https://github.com/nao-enpg/Nishinari_Izakaya_Crawl_Forever_With_You/issues/96) 管理画面っぽい | 2026-12-22 にモックで壁打ちし、Nao が案A（ネオン看板）と文字の太さの比べの1を選んだ。ROADMAP の F22 にした（[specs/022-header-buttons](../specs/022-header-buttons/spec.md)。関門1は Nao「推しどおりでok」）。2026-12-22 に PR [#98](https://github.com/nao-enpg/Nishinari_Izakaya_Crawl_Forever_With_You/pull/98) をマージした（関門2は Nao「ok」。CI run 50967029543 で成功）。残りはマージの後の staging の確認（quickstart の 3） |
 | T31 | [#99](https://github.com/nao-enpg/Nishinari_Izakaya_Crawl_Forever_With_You/issues/99) 居酒屋へのクチコミ機能 | 2026-12-22 にモックで壁打ちし、Nao が整理の案1（店名の下の丸いボタンの列とシート）とボタンの名前を決めた。ROADMAP の F23 にした（[specs/023-izakaya-reviews](../specs/023-izakaya-reviews/spec.md)。clarify・関門1は Nao「推しどおりでok」。関門1で、JavaScript が無いときは「旅程表追加」「書く」を押せない・最初 5 件と 10 件ずつで 50 件まで・消したクチコミは行ごと消す・失敗はシートの中に知らせる、に決めた）。**main に入った（2026-12-23、PR #100。関門2は Nao「99マージおけ」。規約の第13条とプライバシーポリシーの「クチコミ」の文案も承認。セキュリティレビューの指摘は低1・低2だけ直し、中1・中2・低3は今回は直さない）**。次の一手は Nao の staging の確かめ（Phase 11 の T063。マイグレーション `0005` が staging の D1 に当たる。CI は PR #100 の最後のコミットで流したので「CI を飛ばす」で可）。|
 | T32 | 居酒屋のチェックインと来店回数（F24） | 2026-12-24〜25 の壁打ちの11件と、ログインの紹介の1枚（Nao の言葉）から ROADMAP の F24 にした（[specs/024-izakaya-checkins](../specs/024-izakaya-checkins/spec.md)。差分台帳 A-012）。2026-12-25 に関門1を通過（S-01〜S-04 はどれも A、文言は承認）。実装は PR [#112](https://github.com/nao-enpg/Nishinari_Izakaya_Crawl_Forever_With_You/pull/112)（下書き。マイグレーション `0007`）。次の一手は、別の目のレビューと CI（1回）と撮影7枚の後に Nao の関門2（プライバシーポリシーの「チェックイン」の文案も承認する）。マージの後は、改善のフェーズ2とまとめて staging に1回デプロイし、Nao の iPhone で西成の店の中と前で確かめる |
+| T33 | 西成おぢの RAG 化と「自由に聞く」（F25） | 本番公開の後の壁打ち（Claude Doc「西成泥酔旅行 RAG 化と西成おぢの要求・要件」）と Nao の言葉「specifyを始めて」から ROADMAP の F25 にした（[specs/025-oji-rag](../specs/025-oji-rag/spec.md)。差分台帳 A-005・A-008 の続き）。2026-12-27 に関門1を通り（3問は「今と同じ」）、同じブランチで実装中。マージの後に、staging と本番で `pnpm migrate:import <環境> --embeddings` を1回流して全店のベクトルを作る（`specs/025-oji-rag/research.md` の R-18） |
 
 ### まだ決まっていないこと（plan.md 第4章）
 

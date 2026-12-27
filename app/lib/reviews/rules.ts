@@ -90,7 +90,7 @@ export function normalizeReviewBody(text: string): string {
 }
 
 /** 整えた本文が空か（空白・残した見えない文字・見た目が空白の文字だけ） */
-function isBlank(normalized: string): boolean {
+export function isBlank(normalized: string): boolean {
   return normalized.replace(INVISIBLE_FOR_BLANK, "") === "";
 }
 

@@ -39,8 +39,9 @@ export const MARKED_USER: SessionUser = { id: MARKED_USER_ID, name: MARKED_USER_
 export const USER_1: SessionUser = { id: 1, name: "合成ユーザー1" };
 export const USER_2: SessionUser = { id: 2, name: "合成ユーザー2" };
 
-export const OJI_TABLES = ["oji_recommendations", "oji_consultation_turns", "oji_consultations"];
-const TABLES = [...OJI_TABLES, "izakaya_reviews", "sessions", "favorites", "plan_items", "izakaya_tags", "plans", "users", "izakayas", "tags", "db_meta", "sqlite_sequence"];
+// F25: 自由に聞くの往復（oji_free_turns）は相談を参照するので先に消す。ベクトルはクチコミと店を参照するので、クチコミ・店より先に消す
+export const OJI_TABLES = ["oji_free_turns", "oji_recommendations", "oji_consultation_turns", "oji_consultations"];
+const TABLES = [...OJI_TABLES, "oji_review_embeddings", "oji_shop_embeddings", "izakaya_reviews", "sessions", "favorites", "plan_items", "izakaya_tags", "plans", "users", "izakayas", "tags", "db_meta", "sqlite_sequence"];
 
 const mutableEnv = env as unknown as Record<string, string | undefined>;
 const originalKey = mutableEnv.GEMINI_API_KEY;
@@ -262,7 +263,7 @@ export function expectOneOjiLine(outcome: RouteOutcome, forbidden: string[] = []
   const line = outcome.ojiLines[0]!;
   const log = JSON.parse(line) as Record<string, unknown>;
   for (const key of Object.keys(log)) {
-    expect(["type", "step", "result", "geminiStatus", "ms", "inputTokens", "outputTokens"], key).toContain(key);
+    expect(["type", "step", "result", "geminiStatus", "ms", "inputTokens", "outputTokens", "maps", "sources", "fallback"], key).toContain(key);
   }
   for (const value of [String(MARKED_USER_ID), MARKED_USER_NAME, MARKED_SESSION, MARKED_CSRF, MARKED_EMAIL, "consultationId", ...forbidden]) {
     expect(line.includes(value), `ログに ${value}`).toBe(false);

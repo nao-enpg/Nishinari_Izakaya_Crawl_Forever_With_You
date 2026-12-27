@@ -41,6 +41,10 @@ export const OJI_TEXTS: Record<
     othersHeading: (n: number) => string;
     othersExhausted: string;
     othersFailed: string;
+    /** F25: 入口の一言と2つのボタン（oji.entry.*。2026-12-27 関門1で Nao 承認） */
+    entryLead: string;
+    entryPick: string;
+    entryFree: string;
   }
 > = {
   ja: {
@@ -70,6 +74,9 @@ export const OJI_TEXTS: Record<
     othersHeading: (n) => `ほかのおすすめ その${n}`,
     othersExhausted: "おぢがすすめられる店は、もう全部出したヨ。",
     othersFailed: "ほかの店を探せませんでした。前のおすすめは残っています。",
+    entryLead: "どうやって相談するカナ？😊",
+    entryPick: "3問で選ぶ",
+    entryFree: "自由に聞く",
   },
   en: {
     button: "Ask Nishinari Oji",
@@ -98,6 +105,9 @@ export const OJI_TEXTS: Record<
     othersHeading: (n) => `More picks (${n})`,
     othersExhausted: "Oji has no more shops to suggest.",
     othersFailed: "Oji couldn't find more shops. Your earlier picks are still here.",
+    entryLead: "How do you wanna ask me? 😊",
+    entryPick: "Pick in 3 questions",
+    entryFree: "Ask freely",
   },
 };
 
@@ -206,13 +216,32 @@ export function ojiSheet(page: Page, locale: Locale = "ja"): Locator {
 
 /** ボタンを押してシートを開き、1問目が出るまで待つ */
 export async function openOjiSheet(page: Page, locale: Locale = "ja"): Promise<Locator> {
+  const sheet = await openOjiEntry(page, locale);
+  await chooseOjiPickEntry(sheet, locale);
+  await expectOjiQuestion(sheet, 1);
+  return sheet;
+}
+
+/** F25: 入口の大きなボタン（名前はラベルと添え書き。ラベルで始まる） */
+export function ojiEntryButton(sheet: Locator, locale: Locale, which: "pick" | "free"): Locator {
+  const label = which === "pick" ? OJI_TEXTS[locale].entryPick : OJI_TEXTS[locale].entryFree;
+  return sheet.getByRole("button", { name: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`) });
+}
+
+/** F25: おぢのボタンを押して、入口（「3問で選ぶ」「自由に聞く」）が出るまで待つ */
+export async function openOjiEntry(page: Page, locale: Locale = "ja"): Promise<Locator> {
   await waitForHydration(page);
   await waitForSeedIfList(page);
   await ojiButton(page, locale).click();
   const sheet = ojiSheet(page, locale);
   await expect(sheet).toBeVisible();
-  await expectOjiQuestion(sheet, 1);
+  await expect(sheet.getByText(OJI_TEXTS[locale].entryLead, { exact: true })).toBeVisible();
   return sheet;
+}
+
+/** F25: 入口の「3問で選ぶ」を押す（今の相談を始める） */
+export async function chooseOjiPickEntry(sheet: Locator, locale: Locale = "ja"): Promise<void> {
+  await ojiEntryButton(sheet, locale, "pick").click();
 }
 
 /** シートの中の選択肢を押す */

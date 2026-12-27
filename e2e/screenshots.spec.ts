@@ -9,7 +9,7 @@
 // F3（認証とマイページ。specs/003-auth-mypage/contracts/screens.md の「画面の撮影」、tasks.md T077・T078）の撮影は、テストの名前に `@f3` を付けて分けてある。
 // F3 の分だけを F3 のディレクトリに撮る:
 //   SCREENSHOTS_DIR=specs/003-auth-mypage/screenshots PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/opt/pw-browsers/chromium pnpm screenshots --grep @f3
-// F1 の撮影は、今までどおり `pnpm screenshots --grep-invert "@f3|@f4|@f5|@f6|@f7|@f8|@f9|@f10|@f11|@f13|@f14|@f17|@f18|@f20|@f21|@f22|@f23|@f24|@i74|@top-revert|@pc-detail"`（保存先は既定の specs/001-foundation/screenshots/。F1 の画像は撮り直さない）。
+// F1 の撮影は、今までどおり `pnpm screenshots --grep-invert "@f3|@f4|@f5|@f6|@f7|@f8|@f9|@f10|@f11|@f13|@f14|@f17|@f18|@f20|@f21|@f22|@f23|@f24|@i74|@top-revert|@pc-detail|@f25"`（保存先は既定の specs/001-foundation/screenshots/。F1 の画像は撮り直さない）。
 // F3 の画面のユーザーは、テスト用ログインの合成のユーザー（名前は合成の名前だけ。e2e/helpers/f3-screens.ts）
 //
 // F4（居酒屋。specs/004-izakaya/contracts/screens.md の「撮影」、tasks.md T057・T058）の撮影は、テストの名前に `@f4` を付けて分けてある。
@@ -130,6 +130,12 @@
 // チェックインの、ログインしていないときのシート（2026-12-25 Nao。差分台帳 A-012）の撮影は、テストの名前に `@checkin-login` を付けて分けてある。
 // 暗い配色・日本語・ログインしていない人だけ。2枚: スマホ（390×844、DPR 2）とパソコン（1280×800）で、詳細の「チェックイン」を押してシートを開いたところ:
 //   PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/opt/pw-browsers/chromium pnpm screenshots --grep @checkin-login
+// F25（西成おぢの入口と自由に聞く。specs/025-oji-rag の research.md S-08 の A、tasks.md T051）の撮影は、テストの名前に `@f25` を付けて分けてある。
+// 暗い配色だけ。合成データ（pnpm db:reset の後。合成のベクトルつき）と、E2E のビルドの差し替えの Gemini と埋め込みだけ。7枚:
+// - スマホ（390×844、DPR 2）・日本語の5枚: 入口、自由に聞くの最初、答えとカード、3往復目の後、Google マップの出典つきの答え
+// - スマホ・英語の1枚: 答えとカード。パソコン（1280×800）・日本語の1枚: 答えとカード
+// どれも新しい人（uniqueGoogleSub）でログインする。画像はリポジトリに入れない（撮影の CI の artifact）:
+//   PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/opt/pw-browsers/chromium pnpm screenshots --grep @f25
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -137,7 +143,7 @@ import type { Page } from "@playwright/test";
 
 import { expect, open, test, type ColorScheme, type Locale } from "./fixtures";
 import { openF3State, type F3State } from "./helpers/f3-screens";
-import { openF4State, type F4State } from "./helpers/f4-screens";
+import { openF4State, waitForAnimations, type F4State } from "./helpers/f4-screens";
 import { openF5State, type F5State } from "./helpers/f5-screens";
 import { openF7State, type F7State } from "./helpers/f7-screens";
 import { openF8State, scrollToListMore, type F8State } from "./helpers/f8-screens";
@@ -146,7 +152,7 @@ import { F11_STATES, openF11State } from "./helpers/f11-screens";
 import { F13_STATES, openF13State } from "./helpers/f13-screens";
 import { openF9State, replaceShopNameWithLong, type F9State } from "./helpers/f9-screens";
 import { LEGACY_GOOGLE_SUB, loginPageButton, loginViaNav, navLoginLink, setE2eLogin, uniqueGoogleSub, waitForHydration } from "./helpers/login";
-import { OJI_STUB, OJI_TEXTS, ojiSheet } from "./helpers/oji";
+import { loginAsNewPerson, OJI_STUB, OJI_TEXTS, ojiEntryButton, ojiSheet, openOjiEntry } from "./helpers/oji";
 import { acceptDeleteConfirmations } from "./helpers/delete-confirm";
 import { detailAddSheet, detailAddSubmit, openDetailAddSheet } from "./helpers/detail-add-sheet";
 import { openPlanCardMenu } from "./helpers/plan-card";
@@ -1361,4 +1367,96 @@ test.describe("sp detail layout unchanged", () => {
       await page.screenshot({ path: join(OUT_DIR, file), type: "jpeg", quality: 70, fullPage: true });
     });
   }
+});
+
+// ---- F25（@f25）----
+
+const F25_TEXTS = {
+  ja: { field: "おぢに聞くこと", send: "送る", lead: "なんでも聞いてネ。おぢが載せてる店から探すヨ😉", finished: "この相談はここまでだヨ。また聞いてネ😊" },
+  en: { field: "Your question", send: "Send", lead: "Ask me anything. I'll look through the shops on this site 😉", finished: "That's all for this chat. Ask me again anytime 😊" },
+} as const;
+
+/** 新しい人でログインし、居酒屋一覧で入口を開く */
+async function openF25Entry(page: Page, locale: Locale, testInfo: Parameters<typeof uniqueGoogleSub>[0]) {
+  await page.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, (route) => route.continue());
+  await page.emulateMedia({ colorScheme: "dark" });
+  await loginAsNewPerson(page, testInfo, locale);
+  return openOjiEntry(page, locale);
+}
+
+/** 入口から「自由に聞く」を開く */
+async function openF25Free(page: Page, locale: Locale, testInfo: Parameters<typeof uniqueGoogleSub>[0]) {
+  const sheet = await openF25Entry(page, locale, testInfo);
+  await ojiEntryButton(sheet, locale, "free").click();
+  await expect(sheet.getByText(F25_TEXTS[locale].lead, { exact: true })).toBeVisible();
+  return sheet;
+}
+
+/** 質問を送り、n 往復目が出るまで待つ */
+async function askF25(sheet: ReturnType<typeof ojiSheet>, locale: Locale, question: string, turn: number): Promise<void> {
+  await sheet.getByLabel(F25_TEXTS[locale].field).fill(question);
+  await sheet.getByRole("button", { name: F25_TEXTS[locale].send, exact: true }).click();
+  await expect(sheet.locator(`[data-oji-free-turn="${turn}"]`)).toBeVisible();
+  // 待つ間の一言（おぢの絵つきの status）が消えるまで（カードの中にもほかの status があるので、絵で見分ける）
+  await expect(sheet.locator('[role="status"]:has(img[src="/images/oji.png"])')).toHaveCount(0);
+}
+
+/** 答えの往復をシートの上の方に寄せて撮る */
+async function shootF25(page: Page, sheet: ReturnType<typeof ojiSheet>, file: string, turn?: number): Promise<void> {
+  if (turn !== undefined) await sheet.locator(`[data-oji-free-turn="${turn}"]`).evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await settleF9(page);
+  await waitForAnimations(page);
+  await page.screenshot({ path: join(OUT_DIR, file), type: "jpeg", quality: 70 });
+}
+
+test.describe("sp f25 oji free", () => {
+  test.use({ viewport: DEVICES.phone.viewport, deviceScaleFactor: DEVICES.phone.deviceScaleFactor });
+
+  test("oji-entry-sp-ja.jpg @f25", async ({ page }, testInfo) => {
+    await openF25Entry(page, "ja", testInfo);
+    await settleF9(page);
+    await waitForAnimations(page);
+    await page.screenshot({ path: join(OUT_DIR, "oji-entry-sp-ja.jpg"), type: "jpeg", quality: 70 });
+  });
+
+  test("oji-free-start-sp-ja.jpg @f25", async ({ page }, testInfo) => {
+    await openF25Free(page, "ja", testInfo);
+    await settleF9(page);
+    await waitForAnimations(page);
+    await page.screenshot({ path: join(OUT_DIR, "oji-free-start-sp-ja.jpg"), type: "jpeg", quality: 70 });
+  });
+
+  for (const locale of ["ja", "en"] as const) {
+    test(`oji-free-answer-sp-${locale}.jpg @f25`, async ({ page }, testInfo) => {
+      const sheet = await openF25Free(page, locale, testInfo);
+      await askF25(sheet, locale, locale === "ja" ? "静かに飲める店ある？" : "Any quiet place to drink?", 1);
+      await shootF25(page, sheet, `oji-free-answer-sp-${locale}.jpg`, 1);
+    });
+  }
+
+  test("oji-free-finished-sp-ja.jpg @f25", async ({ page }, testInfo) => {
+    const sheet = await openF25Free(page, "ja", testInfo);
+    for (const turn of [1, 2, 3]) await askF25(sheet, "ja", `合成の質問 ${turn}`, turn);
+    await expect(sheet.getByText(F25_TEXTS.ja.finished, { exact: true })).toBeVisible();
+    await sheet.getByText(F25_TEXTS.ja.finished, { exact: true }).evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await shootF25(page, sheet, "oji-free-finished-sp-ja.jpg");
+  });
+
+  test("oji-free-maps-sp-ja.jpg @f25", async ({ page }, testInfo) => {
+    const sheet = await openF25Free(page, "ja", testInfo);
+    const name = SYNTHETIC_SEED_DATASET.izakayas.find((i) => i.id === 1)!.name;
+    await askF25(sheet, "ja", `${name}って何時まで開いてる？`, 1);
+    await expect(sheet.locator("[data-oji-sources]")).toBeVisible();
+    await shootF25(page, sheet, "oji-free-maps-sp-ja.jpg", 1);
+  });
+});
+
+test.describe("pc f25 oji free", () => {
+  test.use({ viewport: DEVICES.desktop.viewport, deviceScaleFactor: DEVICES.desktop.deviceScaleFactor });
+
+  test("oji-free-answer-pc-ja.jpg @f25", async ({ page }, testInfo) => {
+    const sheet = await openF25Free(page, "ja", testInfo);
+    await askF25(sheet, "ja", "静かに飲める店ある？", 1);
+    await shootF25(page, sheet, "oji-free-answer-pc-ja.jpg", 1);
+  });
 });

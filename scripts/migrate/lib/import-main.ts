@@ -5,6 +5,7 @@
 //
 // 画面に出すのは、件数・番号・合否・理由だけ。名前・紹介文・メールアドレス・Google アカウントの ID・place_id の値・
 // トークンは出さない（FR-022・FR-048）。wrangler の出力そのものは .migration/logs/ に残す（R-07）。
+// F25（specs/025-oji-rag の research.md S-06 の B・R-18）: --places の最後と --embeddings で、おぢの店のベクトルを作る（lib/import-embeddings.ts）。
 // F12（specs/012-place-sheet-tags の contracts/migrate-import.md）: --places のとき .migration/tags.csv があれば読み（S-02）、
 // 旧番号の行のタグ・紹介文か tags.csv の名前があれば、書く先の確かめの後・当てる前に読むだけの問い合わせを1回流して、
 // DB のタグとの表記違いを確かめ、見込み（タグと紹介文の変わる数と行の番号）を出してから当てる（research.md R-06・R-07）。
@@ -15,6 +16,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import type { Dataset, DatasetReport } from "./dataset-types.ts";
+import { runEmbeddingStep, type EmbeddingStepDeps } from "./import-embeddings.ts";
 import { DATA_GUARDS, ImportSqlError, PLACES_GUARDS, SYNTHETIC_GUARDS, buildImportStatements, toSqlFile } from "./import-sql.ts";
 import {
   checkDatasetShopsInTable,
@@ -80,12 +82,14 @@ export type ImportDeps = {
   askSecret: (question: string) => Promise<string>;
   /** wrangler を起こす（出力はログに残し、画面に出さない） */
   runWrangler: (args: string[], options: { env: NodeJS.ProcessEnv; logName: string }) => Promise<WranglerResult>;
+  /** F25: おぢの店のベクトルを作る段の埋め込みの呼び出し（テストで差し替える。既定は globalThis.fetch） */
+  fetch?: typeof fetch;
   /** 今の時刻（新しい店の作成日時・更新日時に使う。テストで差し替える） */
   now?: () => Date;
 };
 
 export const IMPORT_USAGE =
-  "使い方: pnpm migrate:import <local|staging|production> [--data] [--places [--hide-missing]] [--check | --rehearse-failure]";
+  "使い方: pnpm migrate:import <local|staging|production> [--data] [--places [--hide-missing]] [--embeddings] [--check | --rehearse-failure]";
 
 const DATASET_PATH = ".migration/dataset.json";
 const REPORT_PATH = ".migration/dataset-report.json";
@@ -137,7 +141,7 @@ export async function runImport(argv: readonly string[], deps: ImportDeps): Prom
   const { print } = deps;
 
   // ---- 引数 ----
-  let values: { data?: boolean; places?: boolean; "hide-missing"?: boolean; check?: boolean; "rehearse-failure"?: boolean };
+  let values: { data?: boolean; places?: boolean; "hide-missing"?: boolean; check?: boolean; "rehearse-failure"?: boolean; embeddings?: boolean };
   let positionals: string[];
   try {
     ({ values, positionals } = parseArgs({
@@ -150,6 +154,7 @@ export async function runImport(argv: readonly string[], deps: ImportDeps): Prom
         "hide-missing": { type: "boolean" },
         check: { type: "boolean" },
         "rehearse-failure": { type: "boolean" },
+        embeddings: { type: "boolean" },
       },
     }));
   } catch {
@@ -160,14 +165,17 @@ export async function runImport(argv: readonly string[], deps: ImportDeps): Prom
   const target = targetArg as ImportTarget;
   const rehearse = values["rehearse-failure"] === true;
   const hideMissing = values["hide-missing"] === true;
-  if (values.check && (values.data || values.places || rehearse)) return usage(print);
-  if (!values.check && !values.data && !values.places) return usage(print);
+  const embeddings = values.embeddings === true;
+  if (values.check && (values.data || values.places || rehearse || embeddings)) return usage(print);
+  if (!values.check && !values.data && !values.places && !embeddings) return usage(print);
+  if (embeddings && rehearse) return usage(print);
   if (hideMissing && !values.places) return usage(print);
 
   try {
-    return values.check
-      ? await runCheck(target, deps)
-      : await runWrite(target, { data: values.data === true, places: values.places === true, hideMissing, rehearse }, deps);
+    if (values.check) return await runCheck(target, deps);
+    // F25: --embeddings だけのときは、取り込みをせずに全店のベクトルを作り直す（本番の最初の作成。specs/025-oji-rag の research.md R-18）
+    if (!values.data && !values.places) return await runEmbeddingsOnly(target, deps);
+    return await runWrite(target, { data: values.data === true, places: values.places === true, hideMissing, rehearse, embeddings }, deps);
   } catch {
     // ここまで来るのは予期しないエラーだけ。メッセージに値が入りうるので出さない
     print("予期しないエラーで止まりました（値を出さないため、詳しい内容は出していません。Claude に相談してください）");
@@ -189,7 +197,7 @@ type Inputs = {
 
 async function runWrite(
   target: ImportTarget,
-  options: { data: boolean; places: boolean; hideMissing: boolean; rehearse: boolean },
+  options: { data: boolean; places: boolean; hideMissing: boolean; rehearse: boolean; embeddings: boolean },
   deps: ImportDeps,
 ): Promise<number> {
   const { print, cwd } = deps;
@@ -247,11 +255,49 @@ async function runWrite(
   const code = options.rehearse
     ? await rehearseFailure(target, sqlPath, env, query, deps)
     : await applyAndVerify(target, sqlPath, env, inputs, query, deps);
+  // F25: 取り込みが成功したら、おぢの店のベクトルを作る（--places の最後。--embeddings なら全店。失敗しても取り込みは成功のまま）
+  if (code === 0 && !options.rehearse && (options.places || options.embeddings)) {
+    await runEmbeddingStep(embeddingDeps(target, env, query, deps), { rebuildAll: options.embeddings });
+  }
   // 失敗したときも、取り込みの SQL とログには名前などの値が入っている（成功したときは消すかを聞く。レビューの LOW-6）
   if (code !== 0) {
     print(`   ${sqlPath} と ${WRANGLER_LOG_DIR}/ には名前などの値が入っている。原因を直して流し直すか、使い終わったら消す（scripts/migrate/README.md の「片付け」）`);
   }
   return code;
+}
+
+/** --embeddings だけ: 取り込みをせずに、全店のベクトルを作り直す（F25） */
+async function runEmbeddingsOnly(target: ImportTarget, deps: ImportDeps): Promise<number> {
+  const env = await prepareTarget(target, "write", deps);
+  if (env === undefined) return 1;
+  const query = queryRunner(target, env, deps);
+  const created = await runEmbeddingStep(embeddingDeps(target, env, query, deps), { rebuildAll: true });
+  return created === null ? 1 : 0;
+}
+
+/** ベクトルの段に渡すもの（読むだけの問い合わせと、文を1つのまとまりで当てる関数。ベクトルの SQL は当てた後に消す） */
+function embeddingDeps(target: ImportTarget, env: NodeJS.ProcessEnv, query: ReturnType<typeof queryRunner>, deps: ImportDeps): EmbeddingStepDeps {
+  return {
+    query: async (sqls) => {
+      const answer = await query(sqls, "embeddings-read");
+      return "results" in answer ? answer.results : null;
+    },
+    apply: async (statements) => {
+      const sqlPath = `.migration/embeddings-${target}.sql`;
+      mkdirSync(join(deps.cwd, ".migration"), { recursive: true, mode: 0o700 });
+      writeFileSync(join(deps.cwd, sqlPath), toSqlFile([...statements]), { mode: 0o600 });
+      try {
+        const applied = await deps.runWrangler(d1ExecuteArgs(target, ["--file", sqlPath]), { env, logName: "embeddings" });
+        return applied.code === 0;
+      } finally {
+        rmSync(join(deps.cwd, sqlPath), { force: true });
+      }
+    },
+    apiKey: deps.env.GEMINI_API_KEY,
+    now: (deps.now ?? (() => new Date()))(),
+    print: deps.print,
+    ...(deps.fetch ? { fetch: deps.fetch } : {}),
+  };
 }
 
 /** 当てて、突き合わせる。成功したら片付けを聞く */

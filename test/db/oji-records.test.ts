@@ -176,6 +176,12 @@ describe("記録のテーブルの列（FR-022）", () => {
       "kind",
       "variety_json",
       "others_count",
+      // F25 で足した列（specs/025-oji-rag の data-model の 2。マイグレーション 0009）
+      "free_turn",
+      "maps_calls",
+      "embed_calls",
+      "embed_chars",
+      "texts_cleared_at",
     ]);
     expect(await columns("oji_consultation_turns")).toEqual([
       "id",
@@ -229,6 +235,12 @@ describe("おすすめまで終わった相談（US5 の場面 1、FR-021）", (
         kind: "normal",
         variety_json: expect.any(String),
         others_count: 0,
+        // F25
+        free_turn: 0,
+        maps_calls: 0,
+        embed_calls: 0,
+        embed_chars: 0,
+        texts_cleared_at: null,
       },
     ]);
 

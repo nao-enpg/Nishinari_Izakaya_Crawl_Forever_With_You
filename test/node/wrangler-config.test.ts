@@ -169,6 +169,14 @@ describe("Gemini の設定（vars と secret の置き場）", () => {
     expect(envConfig(name).vars ?? {}).not.toHaveProperty("GEMINI_API_KEY");
   });
 
+  // F25（specs/025-oji-rag の S-05、tasks.md T043）: 「自由に聞く」の考える量は staging だけで切り替える。本番・手元・E2E には置かない（low）
+  it("staging の vars の GEMINI_THINKING_LEVEL は low。ほかの環境には置かない", () => {
+    expect(envConfig("staging").vars?.GEMINI_THINKING_LEVEL).toBe("low");
+    for (const name of ENVIRONMENTS.filter((environment) => environment !== "staging")) {
+      expect(envConfig(name).vars ?? {}, name).not.toHaveProperty("GEMINI_THINKING_LEVEL");
+    }
+  });
+
   it("wrangler.jsonc のどこにも、GEMINI_API_KEY の値が無い（名前を書くのはコメントだけ）", () => {
     const text = readFileSync(`${ROOT}wrangler.jsonc`, "utf8");
     expect(text).not.toMatch(/"GEMINI_API_KEY"\s*:/);

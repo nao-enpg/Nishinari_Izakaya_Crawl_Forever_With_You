@@ -68,7 +68,7 @@ export function OjiButton() {
   // ログイン中か（root の loader。無ければ、ログインしていない側にする）
   const signedIn = useRouteLoaderData<typeof rootLoader>("root")?.isLoggedIn ?? false;
   // 戻ったときに出す、持っていた結果と、フォーカスを戻す店（F16。ボタンで開いたときは null）
-  const [restore, setRestore] = useState<{ state: Extract<OjiSheetState, { kind: "recommended" }>; focusShopId: number | null } | null>(null);
+  const [restore, setRestore] = useState<{ state: Extract<OjiSheetState, { kind: "recommended" | "free" }>; focusShopId: number | null } | null>(null);
   // 画面の移動で閉じたか（閉じた後にフォーカスをボタンへ戻さない）
   const closedByNavigation = useRef(false);
   const shown = hydrated && isOjiButtonPage(pathname);

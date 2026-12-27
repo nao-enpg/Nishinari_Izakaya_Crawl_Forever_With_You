@@ -29,6 +29,11 @@ const e2eAliases =
           find: /^~\/lib\/oji\/variety$/,
           replacement: fileURLToPath(new URL("./app/lib/oji/variety.e2e.server.ts", import.meta.url)),
         },
+        // 埋め込みの呼び出しを、外に通信しない差し替えに替える（specs/025-oji-rag の research.md R-17）。読み込みの書き方は `~/lib/oji/embedding-client.server` の1つだけ
+        {
+          find: /^~\/lib\/oji\/embedding-client\.server$/,
+          replacement: fileURLToPath(new URL("./app/lib/oji/embedding-client.e2e.server.ts", import.meta.url)),
+        },
       ]
     : [];
 

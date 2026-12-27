@@ -293,7 +293,7 @@ describe("書く（data-model.md の 3.2。createReview）", () => {
     const requestId = newRequestId();
     await write({ requestId });
     const firstId = (await reviewRows())[0]!.id;
-    expect(await removeOwnReview(env.DB, { userId: USER, reviewId: firstId })).toBe("removed");
+    expect(await removeOwnReview(env.DB, { userId: USER, reviewId: firstId, now: NOW })).toBe("removed");
     expect(await write({ requestId })).toBe("created");
     const rows = await reviewRows();
     expect(rows).toHaveLength(1);
@@ -326,7 +326,7 @@ describe("書く（data-model.md の 3.2。createReview）", () => {
   it("そのうち1件を消すと（残っている行で数えるので）また作れる（S-03 の D）", async () => {
     const ids = await insertReviews(REVIEW_DAILY_LIMIT);
     expect(await write()).toBe("limited");
-    expect(await removeOwnReview(env.DB, { userId: USER, reviewId: ids[3]! })).toBe("removed");
+    expect(await removeOwnReview(env.DB, { userId: USER, reviewId: ids[3]!, now: NOW })).toBe("removed");
     expect(await write()).toBe("created");
     expect(await write()).toBe("limited");
   });
@@ -371,7 +371,7 @@ describe("消す（data-model.md の 3.3。removeOwnReview）", () => {
   it("本人の行は行ごと無くなる（S-03 の D）", async () => {
     await write();
     const [row] = await reviewRows();
-    expect(await removeOwnReview(env.DB, { userId: USER, reviewId: row!.id })).toBe("removed");
+    expect(await removeOwnReview(env.DB, { userId: USER, reviewId: row!.id, now: NOW })).toBe("removed");
     expect(await reviewRows()).toEqual([]);
   });
 
@@ -379,23 +379,23 @@ describe("消す（data-model.md の 3.3。removeOwnReview）", () => {
     const [mine] = await insertReviews(1, { userId: USER });
     const [others] = await insertReviews(1, { userId: OTHER_USER });
     const before = await reviewRows();
-    expect(await removeOwnReview(env.DB, { userId: USER, reviewId: others! })).toBe("not_found");
-    expect(await removeOwnReview(env.DB, { userId: USER, reviewId: 987_654 })).toBe("not_found");
+    expect(await removeOwnReview(env.DB, { userId: USER, reviewId: others!, now: NOW })).toBe("not_found");
+    expect(await removeOwnReview(env.DB, { userId: USER, reviewId: 987_654, now: NOW })).toBe("not_found");
     expect(await reviewRows()).toEqual(before);
-    expect(await removeOwnReview(env.DB, { userId: USER, reviewId: mine! })).toBe("removed");
-    expect(await removeOwnReview(env.DB, { userId: USER, reviewId: mine! })).toBe("not_found");
+    expect(await removeOwnReview(env.DB, { userId: USER, reviewId: mine!, now: NOW })).toBe("removed");
+    expect(await removeOwnReview(env.DB, { userId: USER, reviewId: mine!, now: NOW })).toBe("not_found");
     expect((await reviewRows()).map((r) => r.id)).toEqual([others]);
   });
 
   it("載せていない店の自分の行は消せる", async () => {
     const [hidden] = await insertReviews(1, { userId: USER, izakayaId: HIDDEN_SHOP });
-    expect(await removeOwnReview(env.DB, { userId: USER, reviewId: hidden! })).toBe("removed");
+    expect(await removeOwnReview(env.DB, { userId: USER, reviewId: hidden!, now: NOW })).toBe("removed");
     expect(await reviewRows()).toEqual([]);
   });
 
   it("消した後は、一覧と件数に出ない", async () => {
     const ids = await insertReviews(3, { userId: USER });
-    await removeOwnReview(env.DB, { userId: USER, reviewId: ids[1]! });
+    await removeOwnReview(env.DB, { userId: USER, reviewId: ids[1]!, now: NOW });
     const { total, rows } = await readList(SHOP, USER);
     expect(total).toBe(2);
     expect(rows.map((r) => r.mine_id)).toEqual([ids[2], ids[0]]);
@@ -404,7 +404,7 @@ describe("消す（data-model.md の 3.3。removeOwnReview）", () => {
   it("消した番号は使い直されない（次に作った行の番号が進む）", async () => {
     await write();
     const [row] = await reviewRows();
-    await removeOwnReview(env.DB, { userId: USER, reviewId: row!.id });
+    await removeOwnReview(env.DB, { userId: USER, reviewId: row!.id, now: NOW });
     await write();
     expect((await reviewRows())[0]!.id).toBe(row!.id + 1);
   });

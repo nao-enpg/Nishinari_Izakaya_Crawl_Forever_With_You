@@ -50,8 +50,8 @@ export const GEMINI_MAX_OUTPUT_TOKENS = { question: 2048, recommend: 3072 } as c
 /** 紹介文を切る長さ（コードポイント。R-09） */
 const DESCRIPTION_MAX = 80;
 
-const DATA_START = "<<<資料>>>";
-const DATA_END = "<<<資料ここまで>>>";
+export const DATA_START = "<<<資料>>>";
+export const DATA_END = "<<<資料ここまで>>>";
 
 type JsonSchema = Record<string, unknown>;
 
@@ -118,7 +118,7 @@ function recommendSchema(input: OjiPromptInput): JsonSchema {
 }
 
 /** 口調の文書の 1〜6 章（「## 1.」から「## 資料」の前まで。F11 で 6 章「近況のお題」が入った）。見つからなければ「## 1.」から終わりまで */
-function voiceChapters(document: string): string {
+export function voiceChapters(document: string): string {
   const start = document.indexOf("\n## 1.");
   const end = document.indexOf("\n## 資料");
   const from = start >= 0 ? start + 1 : 0;
@@ -155,12 +155,12 @@ const SYSTEM_INSTRUCTION = [
  * - 資料の形の区切りに使う全角の記号（店の行の ｜ と、選択肢の ／）は、半角の | と / に替える（値の中の区切りが、形の区切りに見えないように。
  *   半角の | と / は資料の形では使わない）
  */
-function escapeData(value: string): string {
+export function escapeData(value: string): string {
   return value.replaceAll("<", "＜").replaceAll(">", "＞").replace(/\s+/g, " ").replaceAll("｜", "|").replaceAll("／", "/");
 }
 
 /** 紹介文を 80 字（コードポイント）で切る */
-function truncate(value: string, max: number): string {
+export function truncate(value: string, max: number): string {
   const chars = Array.from(value);
   return chars.length > max ? chars.slice(0, max).join("") : value;
 }

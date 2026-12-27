@@ -7,7 +7,16 @@
 // - E2E のビルドでは、vite.config.ts の別名でこのファイルが gemini-client.e2e.server.ts に替わる（読み込みの書き方は `~/lib/oji/gemini-client.server` の1つだけ）
 // - F11（specs/011-oji-variety の contracts/gemini.md の 1・4）: 検査に、反応（wantReaction）とおすすめの種類（mode）を要求の材料から渡す。
 //   おまかせの文は要求の材料に入れない（Gemini に渡さない）ので、3つ目の引数で受けて検査に渡す
-import { parseQuestionOutput, parseRecommendOutput, readGeminiJson, type OjiQuestionOutput, type OjiRecommendOutput } from "./output.server";
+import { buildFreeGeminiRequest, type OjiFreePromptInput } from "./free-prompt.server";
+import {
+  parseFreeOutput,
+  parseQuestionOutput,
+  parseRecommendOutput,
+  readGeminiJson,
+  type OjiFreeOutput,
+  type OjiQuestionOutput,
+  type OjiRecommendOutput,
+} from "./output.server";
 import { buildGeminiRequest, type OjiPromptInput } from "./prompt.server";
 
 /** 1回の呼び出しの打ち切り（ミリ秒。R-02・R-07） */
@@ -111,4 +120,77 @@ export async function callGemini(input: OjiPromptInput, config: GeminiConfig, op
   const output = json.ok ? checkOutput(input, json.value, options) : null;
   if (output === null) return { ok: false, reason: "failed", status: 200, usage };
   return { ok: true, status: 200, output, usage };
+}
+
+// ---- F25 自由に聞く（specs/025-oji-rag の contracts/gemini.md の 2、research.md R-04・R-08・S-01） ----
+
+/** Google マップの出典（D1 に保存しない。タブの中の会話にだけ持つ。FR-019） */
+export type OjiMapsSource = { uri: string; title: string };
+
+export type FreeGeminiCallResult =
+  | { ok: true; status: number; output: OjiFreeOutput; usage: GeminiUsage; sources: OjiMapsSource[] }
+  | { ok: false; reason: "resting" | "timeout" | "failed"; status: number | null; usage: GeminiUsage };
+
+/** 出典の数の上限（画面の1行に収める） */
+const MAPS_SOURCES_MAX = 5;
+
+/** groundingMetadata.groundingChunks[].maps の uri と title（https だけ。重なりは前を残す） */
+export function readMapsSources(body: unknown): OjiMapsSource[] {
+  const candidate = (body as { candidates?: { groundingMetadata?: { groundingChunks?: unknown } }[] } | null)?.candidates?.[0];
+  const chunks = candidate?.groundingMetadata?.groundingChunks;
+  if (!Array.isArray(chunks)) return [];
+  const sources: OjiMapsSource[] = [];
+  for (const chunk of chunks) {
+    const maps = (chunk as { maps?: { uri?: unknown; title?: unknown } } | null)?.maps;
+    if (typeof maps?.uri !== "string" || !maps.uri.startsWith("https://")) continue;
+    const title = typeof maps.title === "string" && maps.title.trim() !== "" ? maps.title.trim() : maps.uri;
+    if (sources.some((source) => source.uri === maps.uri)) continue;
+    sources.push({ uri: maps.uri, title: Array.from(title).slice(0, 80).join("") });
+    if (sources.length >= MAPS_SOURCES_MAX) break;
+  }
+  return sources;
+}
+
+/** 自由に聞くの Gemini を1回呼ぶ（道具を付けるかは input.mapsTool。呼び直しは呼ぶ側が決める） */
+export async function callFreeGemini(input: OjiFreePromptInput, config: GeminiConfig, timeoutMs: number): Promise<FreeGeminiCallResult> {
+  const apiKey = config.apiKey?.trim() ?? "";
+  if (apiKey === "") return { ok: false, reason: "resting", status: null, usage: NO_USAGE };
+  if (timeoutMs <= 0) return { ok: false, reason: "timeout", status: null, usage: NO_USAGE };
+
+  const headers = new Headers();
+  headers.set("content-type", "application/json");
+  headers.set("x-goog-api-key", apiKey);
+
+  let response: Response;
+  try {
+    response = await fetch(`${ENDPOINT_BASE}${encodeURIComponent(config.model)}:generateContent`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(buildFreeGeminiRequest(input)),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error) {
+    const timedOut = error instanceof Error && error.name === "TimeoutError";
+    return { ok: false, reason: timedOut ? "timeout" : "failed", status: null, usage: NO_USAGE };
+  }
+  if (response.status === 429) {
+    await response.body?.cancel().catch(() => {});
+    return { ok: false, reason: "resting", status: 429, usage: NO_USAGE };
+  }
+  if (response.status !== 200) {
+    await response.body?.cancel().catch(() => {});
+    return { ok: false, reason: "failed", status: response.status, usage: NO_USAGE };
+  }
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch (error) {
+    const timedOut = error instanceof Error && error.name === "TimeoutError";
+    return { ok: false, reason: timedOut ? "timeout" : "failed", status: 200, usage: NO_USAGE };
+  }
+  const usage = readUsage(body);
+  const json = readGeminiJson(body);
+  const output = json.ok ? parseFreeOutput(json.value, new Set(input.izakayas.map((shop) => shop.id))) : null;
+  if (output === null) return { ok: false, reason: "failed", status: 200, usage };
+  return { ok: true, status: 200, output, usage, sources: input.mapsTool ? readMapsSources(body) : [] };
 }

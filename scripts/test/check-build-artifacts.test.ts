@@ -24,7 +24,13 @@ const GOOGLE_MARKER_PATTERN = /const FAKE_GOOGLE_MAPS_MARKER = "([^"]+)";/;
 
 /** Gemini の差し替えの目印の値を置く2つのファイル（同じ理由で、共有のモジュールにしない） */
 // F11 で、相談の始めに選ぶものの差し替え（app/lib/oji/variety.e2e.server.ts）も同じ値を使う（specs/011-oji-variety の data-model.md の 6）
-const OJI_MARKER_FILES = ["scripts/check-build-artifacts.ts", "app/lib/oji/gemini-client.e2e.server.ts", "app/lib/oji/variety.e2e.server.ts"];
+// F25 で、埋め込みの差し替え（app/lib/oji/embedding-client.e2e.server.ts）も同じ値を使う（specs/025-oji-rag の research.md R-17）
+const OJI_MARKER_FILES = [
+  "scripts/check-build-artifacts.ts",
+  "app/lib/oji/gemini-client.e2e.server.ts",
+  "app/lib/oji/variety.e2e.server.ts",
+  "app/lib/oji/embedding-client.e2e.server.ts",
+];
 const OJI_MARKER_PATTERN = /const OJI_GEMINI_E2E_STUB_MARKER = "([^"]+)";/;
 
 function markerIn(path: string, pattern: RegExp = MARKER_PATTERN): string | undefined {
