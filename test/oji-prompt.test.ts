@@ -520,9 +520,11 @@ describe("F11: 反応の一言とおすすめの種類", () => {
     }
   });
 
-  it("ほかの店も: 最後の答えだけで決めない指示が入り、合う問の番号は求めない。きまぐれには選び方の指示が入らない", () => {
+  it("ほかの店も: 3問の後のおすすめと同じ選び方の指示が入り、合う問の番号は求めない。きまぐれには選び方の指示が入らない", () => {
     const others: OjiPromptInput = { ...recommendJa, mode: "others" };
-    expect(userText(buildGeminiRequest(others))).toContain("最後の答えだけで決めない");
+    const text = userText(buildGeminiRequest(others));
+    for (const rule of ["最後の答えだけで決めない", "全部の答えに合う店があれば、その店を先に選ぶ", "店を分けて", "行き先の店だけにしない", "前置きで正直に"]) expect(text).toContain(rule);
+    expect(text).not.toContain("matches");
     const pick: OjiPromptInput = { ...recommendJa, mode: "pick", turns: [] };
     expect(userText(buildGeminiRequest(pick))).not.toContain("最後の答えだけで決めない");
     for (const input of [others, pick]) expect((picksOf(input).items as Schema).properties).not.toHaveProperty("matches");
