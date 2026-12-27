@@ -179,6 +179,19 @@ async function setKeyboard(page: Page, area: { height: number; offsetTop: number
   }, area);
 }
 
+/** シートの後ろのページ（ヘッダー・本文・ナビ）のうち透けていない数と、シートが見えているか、地の色がシートと同じか */
+async function pageBehindSheet(page: Page): Promise<{ behindShown: number; sheetShown: boolean; sameColor: boolean }> {
+  return page.evaluate(() => {
+    const opacity = (element: Element | null): number => (element === null ? 1 : Number(getComputedStyle(element).opacity) * opacity(element.parentElement));
+    const sheet = document.querySelector('[data-slot="sheet-content"]')!;
+    return {
+      behindShown: [...document.querySelectorAll("header, main, nav")].filter((element) => !sheet.contains(element) && opacity(element) > 0).length,
+      sheetShown: opacity(sheet) === 1,
+      sameColor: getComputedStyle(document.documentElement).backgroundColor === getComputedStyle(sheet).backgroundColor,
+    };
+  });
+}
+
 // 2026-12-27 Nao の実機の指摘: キーボードでシートがせり上がって見出しが隠れる・答えの後に入力欄の位置のままで答えが見えない
 test.describe("スマホのキーボードと、答えの位置", () => {
   test.describe("スマホ（指で触る端末）", () => {
@@ -210,10 +223,13 @@ test.describe("スマホのキーボードと、答えの位置", () => {
         }
         const covered = (await sheet.boundingBox())!;
         expect(covered.y + covered.height).toBeGreaterThanOrEqual(844);
+        // iPhone は固定の要素を見えている範囲の下端で切り、その下に後ろのページを描くので、後ろのページを消して地をシートと同じ色にする
+        expect(await pageBehindSheet(page)).toEqual({ behindShown: 0, sheetShown: true, sameColor: true });
 
         expect(await ask(page, sheet, "ja", `合成の質問 ${turn}`)).toBe(200);
         if (turn < 3) await expect(field).not.toBeFocused();
         await setKeyboard(page, null);
+        await expect.poll(async () => (await pageBehindSheet(page)).behindShown).toBeGreaterThan(0);
         await expect(sheet.getByText(STUB_ANSWER.ja(turn), { exact: true })).toBeInViewport();
         await expectLatestTurnShown(sheet, turn);
         expect(await sheet.evaluate((element) => element.contains(document.activeElement))).toBe(true);
@@ -235,6 +251,7 @@ test.describe("スマホのキーボードと、答えの位置", () => {
     await setKeyboard(page, { height: 300, offsetTop: 0 });
     await page.waitForTimeout(100);
     expect(await sheet.boundingBox()).toEqual(box);
+    expect((await pageBehindSheet(page)).behindShown).toBeGreaterThan(0);
     await setKeyboard(page, null);
 
     for (const turn of [1, 2, 3]) {

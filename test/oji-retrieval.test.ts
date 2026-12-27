@@ -2,7 +2,8 @@
 import { describe, expect, it } from "vitest";
 
 import { quantize } from "../app/lib/oji/embedding-codec";
-import { nameKey, rankShops, shopsNamedIn, type EmbeddingRow } from "../app/lib/oji/retrieval";
+import { rankShops, type EmbeddingRow } from "../app/lib/oji/retrieval";
+import { nameKey, shopsNamedIn } from "../app/lib/oji/shop-names";
 
 /** 1 の位置だけ値がある、長さ 1 の4次元のベクトル（近さを手で決められるように） */
 function axis(index: number, weight = 1): number[] {
