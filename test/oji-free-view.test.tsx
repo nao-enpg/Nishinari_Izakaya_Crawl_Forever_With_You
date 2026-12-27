@@ -146,9 +146,9 @@ describe("自由に聞くの画面（contracts/screens.md の 2）", () => {
 
   it("出典があるときは、おぢの吹き出しに一言を出し、Google マップの文章は出典と同じ別の枠に、そのまま出す（混ぜない）", () => {
     const turn = answered().turns[0]!;
-    const html = render({ ...answered(), turns: [turn, { ...turn, question: "2つめの質問" }] });
+    const html = render({ ...answered(), turns: [turn, { ...turn, question: "2つめの質問" }, { ...turn, question: "3つめの質問" }] });
     const frames = html.split("data-oji-sources").slice(1);
-    expect(frames).toHaveLength(2);
+    expect(frames).toHaveLength(3);
     for (const [index, frame] of frames.entries()) {
       // 枠の中: 見出し → 文章 → Google Maps の表記と出典
       const order = [messages.ja.oji.free.sources_lead, "合成の答えだヨ\n2行目", ">Google Maps<", "架空酒場いち"].map((text) => frame.indexOf(text));
@@ -159,7 +159,7 @@ describe("自由に聞くの画面（contracts/screens.md の 2）", () => {
       expect(frame.split("</div>")[0]).not.toContain(lead);
     }
     // 文章は枠の中の1回だけ（吹き出しには出さない）
-    expect(html.match(/合成の答えだヨ/g)).toHaveLength(2);
+    expect(html.match(/合成の答えだヨ/g)).toHaveLength(3);
   });
 
   it("出典が無ければ、答えをおぢの吹き出しに出し、Google マップの一言と枠を出さない", () => {
