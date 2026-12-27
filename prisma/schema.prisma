@@ -17,31 +17,33 @@ datasource db {
 
 /// 店
 model Izakaya {
-  id                 Int                 @id @default(autoincrement())
-  name               String
-  description        String?
-  sortOrder          Int                 @map("sort_order")
-  hidden             Boolean             @default(false)
+  id                  Int                  @id @default(autoincrement())
+  name                String
+  description         String?
+  sortOrder           Int                  @map("sort_order")
+  hidden              Boolean              @default(false)
   /// 今使う Google の店の ID。定期の処理が新しい ID に置き換える（FR-031）
-  placeId            String?             @unique @map("place_id")
+  placeId             String?              @unique @map("place_id")
   /// 店の確認のテーブルで Nao が選んだ place_id。取り込みだけが書く（S-05）
-  sheetPlaceId       String?             @unique @map("sheet_place_id")
+  sheetPlaceId        String?              @unique @map("sheet_place_id")
   /// place_id の確認の結果（not_found・conflict）。問題が無ければ NULL（S-06）
-  placeIdStatus      String?             @map("place_id_status")
+  placeIdStatus       String?              @map("place_id_status")
   /// 緯度・経度・取得日時は、3つとも有るか3つとも無い。取得から 30 日まで（FR-005、C-007）
-  lat                Float?
-  lng                Float?
-  locationFetchedAt  DateTime?           @map("location_fetched_at")
+  lat                 Float?
+  lng                 Float?
+  locationFetchedAt   DateTime?            @map("location_fetched_at")
   /// 定期の処理が最後に Google に問い合わせた日時（S-06）
-  locationCheckedAt  DateTime?           @map("location_checked_at")
-  createdAt          DateTime            @map("created_at")
-  updatedAt          DateTime            @map("updated_at")
-  tags               IzakayaTag[]
-  planItems          PlanItem[]
-  favorites          Favorite[]
-  ojiRecommendations OjiRecommendation[]
-  izakayaReviews     IzakayaReview[]
-  checkins           IzakayaCheckin[]
+  locationCheckedAt   DateTime?            @map("location_checked_at")
+  createdAt           DateTime             @map("created_at")
+  updatedAt           DateTime             @map("updated_at")
+  tags                IzakayaTag[]
+  planItems           PlanItem[]
+  favorites           Favorite[]
+  ojiRecommendations  OjiRecommendation[]
+  izakayaReviews      IzakayaReview[]
+  checkins            IzakayaCheckin[]
+  ojiShopEmbedding    OjiShopEmbedding?
+  ojiReviewEmbeddings OjiReviewEmbedding[]
 
   @@map("izakayas")
 }
@@ -188,9 +190,20 @@ model OjiConsultation {
   varietyJson     String?               @map("variety_json")
   /// F11: 「ほかの店も」を使った回数（0〜2）。回の持ち分の文に使う（data-model の 3.4）
   othersCount     Int                   @default(0) @map("others_count")
+  /// F25: 自由に聞くで取った往復の番号（3問の相談は 0 のまま。specs/025-oji-rag の data-model の 2）
+  freeTurn        Int                   @default(0) @map("free_turn")
+  /// F25: Google マップの道具を付けて呼んだ数（費用の確かめ）
+  mapsCalls       Int                   @default(0) @map("maps_calls")
+  /// F25: 質問の埋め込みを呼んだ数
+  embedCalls      Int                   @default(0) @map("embed_calls")
+  /// F25: 質問の埋め込みに渡した文字の数（費用の確かめ。FR-023）
+  embedChars      Int                   @default(0) @map("embed_chars")
+  /// F25: 自由に聞くの文を消した日時（NULL なら消していない。research.md R-02）
+  textsClearedAt  DateTime?             @map("texts_cleared_at")
   user            User                  @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   turns           OjiConsultationTurn[]
   recommendations OjiRecommendation[]
+  freeTurns       OjiFreeTurn[]
 
   @@unique([userId, requestId], map: "oji_consultations_user_id_request_id_key")
   @@index([userId, dayJst], map: "oji_consultations_user_id_day_jst_idx")
@@ -244,25 +257,27 @@ model OjiRecommendation {
 
 /// 居酒屋のクチコミ（F23。specs/023-izakaya-reviews の data-model.md）。1件1行。本人が消しても運営が消しても、行ごと消す（S-03 の D）
 model IzakayaReview {
-  id          Int      @id @default(autoincrement())
+  id           Int                 @id @default(autoincrement())
   /// どの店へのクチコミか
-  izakayaId   Int      @map("izakaya_id")
+  izakayaId    Int                 @map("izakaya_id")
   /// 書いた人（セッションのユーザー。画面と応答には出さない。FR-009）
-  userId      Int      @map("user_id")
+  userId       Int                 @map("user_id")
   /// 書くシートが書きかけごとに作る UUID（二重送信の確かめ。research.md R-05）
-  requestId   String   @map("request_id")
+  requestId    String              @map("request_id")
   /// 名前の出し方: named（ユーザー名で出す）・anonymous（匿名で出す）
-  display     String
+  display      String
   /// named のときだけ、投稿したときのユーザーの名前（FR-015）。anonymous は NULL
-  displayName String?  @map("display_name")
+  displayName  String?             @map("display_name")
   /// 整えた後の本文（200 書記素まで。research.md R-07）
-  body        String
+  body         String
   /// 日本時間の日付 YYYY-MM-DD（1日の上限の「1日」と、画面に出す日付。FR-007・FR-014）
-  dayJst      String   @map("day_jst")
-  createdAt   DateTime @map("created_at")
-  updatedAt   DateTime @map("updated_at")
-  izakaya     Izakaya  @relation(fields: [izakayaId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  user        User     @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  dayJst       String              @map("day_jst")
+  createdAt    DateTime            @map("created_at")
+  updatedAt    DateTime            @map("updated_at")
+  izakaya      Izakaya             @relation(fields: [izakayaId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  user         User                @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  /// F25: 検索用のベクトル（クチコミを消す batch() で先に消す）
+  ojiEmbedding OjiReviewEmbedding?
 
   @@unique([userId, requestId], map: "izakaya_reviews_user_id_request_id_key")
   @@index([izakayaId, id], map: "izakaya_reviews_izakaya_id_id_idx")
@@ -287,4 +302,68 @@ model IzakayaCheckin {
   @@unique([userId, izakayaId, visitDay], map: "izakaya_checkins_user_id_izakaya_id_visit_day_key")
   @@index([userId, visitDay], map: "izakaya_checkins_user_id_visit_day_idx")
   @@map("izakaya_checkins")
+}
+
+/// 店の検索用のベクトル（F25。specs/025-oji-rag の data-model の 1）。店ごとに1行。research.md R-05・S-04
+model OjiShopEmbedding {
+  id         Int      @id @default(autoincrement())
+  /// どの店の行か（一意）
+  izakayaId  Int      @unique @map("izakaya_id")
+  /// 元の文（店名・紹介・タグ）とモデル名と次元から作った SHA-256（16進）。変わったら作り直す
+  sourceHash String   @map("source_hash")
+  /// 8 ビットに縮めた 768 個の値（-127〜127）の base64
+  vector     String
+  /// 縮めたときの倍率（元の値 = 縮めた値 × scale）
+  scale      Float
+  createdAt  DateTime @map("created_at")
+  izakaya    Izakaya  @relation(fields: [izakayaId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@map("oji_shop_embeddings")
+}
+
+/// クチコミの検索用のベクトル（F25）。クチコミごとに1行。クチコミを消す batch() で先に消す
+model OjiReviewEmbedding {
+  id         Int           @id @default(autoincrement())
+  /// どのクチコミの行か（一意）
+  reviewId   Int           @unique @map("review_id")
+  /// そのクチコミの店（探すときの突き合わせ用。クチコミの店と同じ）
+  izakayaId  Int           @map("izakaya_id")
+  /// 元の文（店名・本文）とモデル名と次元から作った SHA-256（16進）
+  sourceHash String        @map("source_hash")
+  vector     String
+  scale      Float
+  createdAt  DateTime      @map("created_at")
+  review     IzakayaReview @relation(fields: [reviewId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  izakaya    Izakaya       @relation(fields: [izakayaId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([izakayaId], map: "oji_review_embeddings_izakaya_id_idx")
+  @@map("oji_review_embeddings")
+}
+
+/// 検索用のベクトルの版（1行だけ。id = 1）。ベクトルを足す・変える・消すたびに version を1つ上げ、Worker のメモリの値を読み直す印にする（R-06）
+model OjiEmbeddingState {
+  id        Int      @id
+  version   Int      @default(0)
+  updatedAt DateTime @map("updated_at")
+
+  @@map("oji_embedding_state")
+}
+
+/// 自由に聞くの往復（F25）。利用者の文とおぢの答えの文は相談の間だけ持ち、終わったら NULL にする（FR-024。R-02）
+model OjiFreeTurn {
+  id             Int             @id @default(autoincrement())
+  consultationId Int             @map("consultation_id")
+  /// 何往復目か（1〜3）
+  turnNo         Int             @map("turn_no")
+  /// 利用者が書いた質問（整えた後。相談が終わったら NULL）
+  question       String?
+  /// おぢの答えの文（相談が終わったら NULL）
+  reply          String?
+  /// Google マップの出典があったか（出典そのものは持たない。FR-019）
+  mapsUsed       Boolean         @default(false) @map("maps_used")
+  createdAt      DateTime        @map("created_at")
+  consultation   OjiConsultation @relation(fields: [consultationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([consultationId, turnNo], map: "oji_free_turns_consultation_id_turn_no_key")
+  @@map("oji_free_turns")
 }

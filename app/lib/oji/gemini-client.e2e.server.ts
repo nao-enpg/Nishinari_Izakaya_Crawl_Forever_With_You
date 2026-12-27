@@ -15,11 +15,12 @@
 // - mode が pick なら、渡された店のうち番号の最も小さい1店。others なら、渡された店（すすめた店を除いた一覧）のうち番号の小さい2店。
 //   ただし others で、3問目の答えが試しの答え「ほかは無し」なら 0 店（none）にする（3問目の選択肢は「反応を崩す」「ほかは無し」が先頭）
 // - 答えは本物と同じ検査（output.server.ts）に通す（おまかせの文の追加と、反応の検査も本物と同じ）
-import type { GeminiCallResult, GeminiCheckOptions, GeminiConfig, GeminiUsage } from "./gemini-client.server";
-import { parseQuestionOutput, parseRecommendOutput } from "./output.server";
+import type { OjiFreePromptInput } from "./free-prompt.server";
+import type { FreeGeminiCallResult, GeminiCallResult, GeminiCheckOptions, GeminiConfig, GeminiUsage } from "./gemini-client.server";
+import { parseFreeOutput, parseQuestionOutput, parseRecommendOutput } from "./output.server";
 import type { OjiPromptInput } from "./prompt.server";
 
-export type { GeminiCallResult, GeminiCheckOptions, GeminiConfig, GeminiUsage, OjiGeminiOutput } from "./gemini-client.server";
+export type { FreeGeminiCallResult, GeminiCallResult, GeminiCheckOptions, GeminiConfig, GeminiUsage, OjiGeminiOutput, OjiMapsSource } from "./gemini-client.server";
 
 const OJI_GEMINI_E2E_STUB_MARKER = "__oji_gemini_e2e_stub__";
 
@@ -133,4 +134,42 @@ export async function callGemini(input: OjiPromptInput, _config: GeminiConfig, o
     { mode, wantReaction },
   );
   return checked(output === null ? null : { kind: "recommend", ...output });
+}
+
+// ---- F25 自由に聞く（specs/025-oji-rag の research.md R-17、tasks.md T026・T032） ----
+// 見てよいのは OjiFreePromptInput の locale・question・history の数・izakayas の番号と店名・mapsTool だけ。
+// - 質問に「失敗」「遅れ」が入れば failed・timeout。「雑談」が入れば店をすすめない答え
+// - それ以外は、渡された店のうち番号の小さい2店をすすめる。道具を付けたときは、1店目の店名を題にした決まった出典を返す
+// - 答えは本物と同じ検査（parseFreeOutput）に通す
+
+const FREE_TEXT = {
+  ja: {
+    answer: (turn: number) => `${turn}回目の答えだヨ。この2軒がええと思うヨ😎`,
+    chat: "おぢは、店のことなら聞けるヨ😉",
+    maps: "Google マップの情報も見たヨ。夜まで開いてるみたいだヨ😃",
+    reasons: ["静かに呑めるヨ😃", "つまみがうまいんダ🍺"],
+  },
+  en: {
+    answer: (turn: number) => `Answer number ${turn}. These two should be good 😎`,
+    chat: "I can only help with the shops 😉",
+    maps: "I checked Google Maps too. Looks like it's open late 😃",
+    reasons: ["Quiet and relaxed 😃", "The snacks are great 🍺"],
+  },
+} as const;
+
+/** E2E の決まった答えを返す（外に通信しない） */
+export async function callFreeGemini(input: OjiFreePromptInput, _config: GeminiConfig, _timeoutMs: number): Promise<FreeGeminiCallResult> {
+  (globalThis as { __ojiGeminiE2eStub?: string }).__ojiGeminiE2eStub = OJI_GEMINI_E2E_STUB_MARKER;
+  const text = FREE_TEXT[input.locale === "en" ? "en" : "ja"];
+  if (/失敗|fail/i.test(input.question)) return { ok: false, reason: "failed", status: 500, usage: { inputTokens: 0, outputTokens: 0 } };
+  if (/遅れ|delay/i.test(input.question)) return { ok: false, reason: "timeout", status: null, usage: { inputTokens: 0, outputTokens: 0 } };
+  const listed = [...new Set(input.izakayas.map((shop) => shop.id))].sort((a, b) => a - b);
+  const chat = /雑談|small talk/i.test(input.question);
+  const ids = chat ? [] : listed.slice(0, 2);
+  const reply = chat ? text.chat : input.mapsTool ? text.maps : text.answer(input.history.length + 1);
+  const output = parseFreeOutput({ reply, picks: ids.map((id, index) => ({ id, reason: text.reasons[index]! })) }, new Set(listed));
+  if (output === null) return { ok: false, reason: "failed", status: 200, usage: STUB_USAGE };
+  const first = input.izakayas.find((shop) => shop.id === ids[0]) ?? input.izakayas[0];
+  const sources = input.mapsTool && first !== undefined ? [{ uri: `https://maps.google.com/?cid=${first.id}`, title: first.name }] : [];
+  return { ok: true, status: 200, output, usage: STUB_USAGE, sources };
 }

@@ -9,6 +9,7 @@
 import { toDbDateTime } from "../db-datetime";
 import { ownPlanOptionsStatement } from "../plans.server";
 import { dayJst } from "./day-jst";
+import { clearOnNewConsultationStatements } from "./free.server";
 import { OJI_SITE_DAILY_LIMIT, OJI_USER_DAILY_LIMIT } from "./limits";
 import { parseVariety } from "./variety";
 
@@ -97,15 +98,22 @@ export async function startConsultation(
     now: Date;
     /** F11: 相談の始めに選んだ値（planVariety の結果の JSON）。渡さなければ NULL */
     varietyJson?: string | null;
+    /** F25: 相談の種類（normal: 3問、free: 自由に聞く。free は1往復目を取った行〈free_turn = 1〉で作る）。渡さなければ normal */
+    kind?: "normal" | "free";
   },
 ): Promise<StartConsultationResult> {
   const day = dayJst(args.now);
   const now = toDbDateTime(args.now);
-  const inserted = await db
+  const kind = args.kind ?? "normal";
+  // F25（specs/025-oji-rag の data-model の 4）: 同じ batch() の、行を作る文より前に、同じ人の消していない自由に聞くの文を消す
+  //（上限で断った試みでも消す。同じ requestId の相談〈二重送信の相手〉は消さない）
+  const clears = clearOnNewConsultationStatements(db, { userId: args.userId, requestId: args.requestId, now: args.now });
+  const insertStatement = db
     .prepare(
       `INSERT INTO oji_consultations ` +
-        `(user_id, request_id, locale, status, counted, day_jst, gemini_calls, input_tokens, output_tokens, created_at, updated_at, variety_json) ` +
-        `SELECT ?1, ?2, ?3, CASE WHEN ok THEN 'in_progress' ELSE 'limited' END, CASE WHEN ok THEN 1 ELSE 0 END, ?4, 0, 0, 0, ?5, ?5, ?8 ` +
+        `(user_id, request_id, locale, status, counted, day_jst, gemini_calls, input_tokens, output_tokens, created_at, updated_at, variety_json, kind, free_turn) ` +
+        `SELECT ?1, ?2, ?3, CASE WHEN ok THEN 'in_progress' ELSE 'limited' END, CASE WHEN ok THEN 1 ELSE 0 END, ?4, 0, 0, 0, ?5, ?5, ?8, ?9, ` +
+        `CASE WHEN ok AND ?9 = 'free' THEN 1 ELSE 0 END ` +
         `FROM (SELECT ` +
         `(SELECT COUNT(*) FROM oji_consultations WHERE user_id = ?1 AND day_jst = ?4 AND counted = 1) < ?6 ` +
         `AND (SELECT COUNT(*) FROM oji_consultations WHERE day_jst = ?4 AND counted = 1) < ?7 AS ok) ` +
@@ -114,10 +122,9 @@ export async function startConsultation(
         `ON CONFLICT (user_id, request_id) DO NOTHING ` +
         `RETURNING id, status`,
     )
-    .bind(args.userId, args.requestId, args.locale, day, now, OJI_USER_DAILY_LIMIT, OJI_SITE_DAILY_LIMIT, args.varietyJson ?? null)
-    .all<{ id: number; status: OjiStatus }>();
-
-  const created = inserted.results[0];
+    .bind(args.userId, args.requestId, args.locale, day, now, OJI_USER_DAILY_LIMIT, OJI_SITE_DAILY_LIMIT, args.varietyJson ?? null, kind);
+  const results = await db.batch([...clears, insertStatement]);
+  const created = (results.at(-1)?.results as { id: number; status: OjiStatus }[] | undefined)?.[0];
   if (created !== undefined) {
     if (created.status === "limited") return { kind: "limited", scope: await limitScope(db, args.userId, day) };
     return { kind: "started", consultationId: created.id };
@@ -125,10 +132,12 @@ export async function startConsultation(
 
   // 行が作られなかった: 同じ requestId の行がある（二重送信）か、その日の limited の行がすでにある
   const existing = await db
-    .prepare(`SELECT id, status FROM oji_consultations WHERE user_id = ?1 AND request_id = ?2`)
+    .prepare(`SELECT id, status, kind FROM oji_consultations WHERE user_id = ?1 AND request_id = ?2`)
     .bind(args.userId, args.requestId)
-    .first<{ id: number; status: OjiStatus }>();
+    .first<{ id: number; status: OjiStatus; kind: string }>();
   if (existing === null || existing.status === "limited") return { kind: "limited", scope: await limitScope(db, args.userId, day) };
+  // F25: 種類の違う相談と同じ requestId（シートは種類ごとに新しい requestId を作るので、ふつうは起きない）は、二重送信として扱わない
+  if ((existing.kind === "free") !== (kind === "free")) return { kind: "existing", consultationId: existing.id, status: "failed", firstTurn: null };
 
   const turn = await db
     .prepare(`SELECT greeting, question, choices_json, answer_index FROM oji_consultation_turns WHERE consultation_id = ?1 AND turn_no = 1`)

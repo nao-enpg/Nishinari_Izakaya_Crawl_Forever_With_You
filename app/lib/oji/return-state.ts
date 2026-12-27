@@ -5,9 +5,11 @@
 // - 読むときは形を確かめ、合わなければ鍵ごと消す（FR-009）。sessionStorage が使えない・例外を投げるときは黙って何もしない（FR-010）
 // - 開き直すのは、ログイン中で、持った位置（いつも居酒屋一覧）と今の位置（location.key と URL）と言語が同じときだけ（FR-001・FR-007）。
 //   location.key が "default"（history.state に値が無い。別の文書の読み込みでも同じ値になりうる）の位置では持たず、開かない（R-03）
-import type { OjiRecommendRound, OjiSheetState } from "~/components/oji-sheet";
+// - F25: 自由に聞くの会話も、同じ鍵に mode "free" で持つ（specs/025-oji-rag の FR-013a）。持つのは相談の番号・往復（質問・答え・店の番号と店名と理由・
+//   出典の URL と題）・旅程表・あと何回聞けるかだけ。送っている間・知らせは持たない
+import type { OjiFreeState, OjiFreeTurn, OjiRecommendRound, OjiSheetState } from "~/components/oji-sheet";
 import { LOCALES, type Locale } from "~/i18n";
-import { OJI_OTHERS_MAX } from "~/lib/oji/limits";
+import { OJI_FREE_TURN_MAX, OJI_OTHERS_MAX } from "~/lib/oji/limits";
 
 type RecommendedState = Extract<OjiSheetState, { kind: "recommended" }>;
 
@@ -17,9 +19,28 @@ export const OJI_RETURN_STORAGE_KEY = "nishinari:oji-return";
 /** React Router が、履歴の値が無い位置に付ける key（見分けられないので使わない） */
 const DEFAULT_LOCATION_KEY = "default";
 
-/** 持つ値（版 1。research.md R-01） */
-export type OjiReturnRecord = {
+/** 自由に聞くの会話の持つ値（F25） */
+export type OjiFreeReturnRecord = {
   v: 1;
+  mode: "free";
+  entry: { key: string; path: string };
+  locale: Locale;
+  focusShopId: number | null;
+  free: {
+    consultationId: number;
+    turns: OjiFreeTurn[];
+    plans: { id: number; name: string | null }[];
+    turnsLeft: number;
+  };
+};
+
+/** 持つ値（版 1。research.md R-01）。F25: 自由に聞くの会話も */
+export type OjiReturnRecord = OjiRecommendedReturnRecord | OjiFreeReturnRecord;
+
+/** おすすめの結果の持つ値（F16） */
+export type OjiRecommendedReturnRecord = {
+  v: 1;
+  mode?: undefined;
   entry: { key: string; path: string };
   locale: Locale;
   /** 最後に押した「詳細を見る」の店の番号（無ければ null。S-03 の A） */
@@ -60,7 +81,7 @@ export function ojiReturnRecordFrom(
   entry: { key: string; path: string },
   locale: Locale,
   focusShopId: number | null,
-): OjiReturnRecord | null {
+): OjiRecommendedReturnRecord | null {
   if (state.othersLoading || entry.key === DEFAULT_LOCATION_KEY) return null;
   return {
     v: 1,
@@ -77,9 +98,86 @@ export function ojiReturnRecordFrom(
   };
 }
 
-/** 持った値を、シートのおすすめの状態に戻す（送っている間でなく、失敗の知らせも無い） */
-export function ojiReturnStateOf(record: OjiReturnRecord): RecommendedState {
+/**
+ * F25: 自由に聞くの状態から持つ値を作る。送っている間・往復が無い・1回目の答えが来ていない・位置が "default" のときは null。
+ * 知らせ（失敗・期限切れ）は持たない
+ */
+export function ojiFreeReturnRecordFrom(
+  state: OjiFreeState,
+  entry: { key: string; path: string },
+  locale: Locale,
+  focusShopId: number | null,
+): OjiFreeReturnRecord | null {
+  if (state.sending || state.consultationId === null || state.turns.length === 0 || entry.key === DEFAULT_LOCATION_KEY) return null;
+  return {
+    v: 1,
+    mode: "free",
+    entry: { key: entry.key, path: entry.path },
+    locale,
+    focusShopId,
+    free: {
+      consultationId: state.consultationId,
+      turns: state.turns.map((turn) => ({
+        question: turn.question,
+        reply: turn.reply,
+        izakayas: turn.izakayas.map(({ id, name, reason }) => ({ id, name, reason })),
+        sources: turn.sources.map(({ uri, title }) => ({ uri, title })),
+      })),
+      plans: state.plans.map(({ id, name }) => ({ id, name })),
+      turnsLeft: state.turnsLeft,
+    },
+  };
+}
+
+/** 持った値を、シートの状態に戻す（送っている間でなく、失敗の知らせも無い）。F25: 自由に聞くの会話も */
+export function ojiReturnStateOf(record: OjiReturnRecord): RecommendedState | OjiFreeState {
+  if (record.mode === "free") {
+    return { kind: "free", requestId: "", ...record.free, sending: false, notice: null };
+  }
   return { kind: "recommended", ...record.state, othersLoading: false, othersError: null };
+}
+
+/** F25: 往復の形を確かめる。合わなければ null */
+function parseFreeTurn(value: unknown): OjiFreeTurn | null {
+  if (!isRecord(value) || typeof value.question !== "string" || typeof value.reply !== "string") return null;
+  if (!Array.isArray(value.izakayas) || value.izakayas.length > 3 || !Array.isArray(value.sources) || value.sources.length > 5) return null;
+  const izakayas = value.izakayas.length === 0 ? [] : parseShops(value.izakayas);
+  if (izakayas === null) return null;
+  const sources: OjiFreeTurn["sources"] = [];
+  for (const source of value.sources) {
+    if (!isRecord(source) || typeof source.uri !== "string" || !source.uri.startsWith("https://") || typeof source.title !== "string") return null;
+    sources.push({ uri: source.uri, title: source.title });
+  }
+  return { question: value.question, reply: value.reply, izakayas, sources };
+}
+
+/** 旅程表の形を確かめる。合わなければ null */
+function parsePlans(plans: unknown): { id: number; name: string | null }[] | null {
+  if (!Array.isArray(plans)) return null;
+  const parsed: { id: number; name: string | null }[] = [];
+  for (const plan of plans) {
+    if (!isRecord(plan) || !isPositiveInteger(plan.id) || (typeof plan.name !== "string" && plan.name !== null)) return null;
+    parsed.push({ id: plan.id, name: plan.name });
+  }
+  return parsed;
+}
+
+/** F25: 自由に聞くの会話の中身を確かめる。合わなければ null */
+function parseFree(value: unknown): OjiFreeReturnRecord["free"] | null {
+  if (!isRecord(value)) return null;
+  const { consultationId, turns, plans, turnsLeft } = value;
+  if (!isPositiveInteger(consultationId)) return null;
+  if (typeof turnsLeft !== "number" || !Number.isInteger(turnsLeft) || turnsLeft < 0 || turnsLeft > OJI_FREE_TURN_MAX) return null;
+  if (!Array.isArray(turns) || turns.length === 0 || turns.length > OJI_FREE_TURN_MAX) return null;
+  const parsedTurns: OjiFreeTurn[] = [];
+  for (const turn of turns) {
+    const parsed = parseFreeTurn(turn);
+    if (parsed === null) return null;
+    parsedTurns.push(parsed);
+  }
+  const parsedPlans = parsePlans(plans);
+  if (parsedPlans === null) return null;
+  return { consultationId, turns: parsedTurns, plans: parsedPlans, turnsLeft };
 }
 
 /** 店の形を確かめる（番号・店名・理由だけを残す）。合わなければ null */
@@ -126,6 +224,12 @@ export function parseOjiReturnRecord(raw: string | null): OjiReturnRecord | null
   }
   if (typeof locale !== "string" || !(LOCALES as readonly string[]).includes(locale)) return null;
   if (focusShopId !== null && !isPositiveInteger(focusShopId)) return null;
+  if (value.mode === "free") {
+    const free = parseFree(value.free);
+    if (free === null) return null;
+    return { v: 1, mode: "free", entry: { key: entry.key, path: entry.path }, locale: locale as Locale, focusShopId: focusShopId as number | null, free };
+  }
+  if (value.mode !== undefined) return null;
   if (!isRecord(state)) return null;
   const { consultationId, reaction, rounds, plans, othersLeft } = state;
   if (!isPositiveInteger(consultationId)) return null;
@@ -140,12 +244,8 @@ export function parseOjiReturnRecord(raw: string | null): OjiReturnRecord | null
   }
   // 最初の回は、いつも店のあるおすすめ（シートのおすすめの状態の決まり）
   if (parsedRounds[0]!.kind !== "recommended") return null;
-  if (!Array.isArray(plans)) return null;
-  const parsedPlans: { id: number; name: string | null }[] = [];
-  for (const plan of plans) {
-    if (!isRecord(plan) || !isPositiveInteger(plan.id) || (typeof plan.name !== "string" && plan.name !== null)) return null;
-    parsedPlans.push({ id: plan.id, name: plan.name });
-  }
+  const parsedPlans = parsePlans(plans);
+  if (parsedPlans === null) return null;
   return {
     v: 1,
     entry: { key: entry.key, path: entry.path },

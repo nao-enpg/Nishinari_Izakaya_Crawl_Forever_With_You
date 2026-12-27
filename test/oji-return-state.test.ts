@@ -13,8 +13,11 @@ import {
   readOjiReturn,
   shouldReopenOji,
   writeOjiReturn,
+  ojiFreeReturnRecordFrom,
+  type OjiRecommendedReturnRecord,
   type OjiReturnRecord,
 } from "../app/lib/oji/return-state";
+import type { OjiFreeState } from "../app/components/oji-sheet";
 
 type RecommendedState = Extract<OjiSheetState, { kind: "recommended" }>;
 
@@ -38,7 +41,7 @@ const RECOMMENDED: RecommendedState = {
 
 const ENTRY = { key: "abc123", path: "/izakayas?random=42" };
 
-const record = (overrides: Partial<OjiReturnRecord> = {}): OjiReturnRecord => ({
+const record = (overrides: Partial<OjiRecommendedReturnRecord> = {}): OjiRecommendedReturnRecord => ({
   ...ojiReturnRecordFrom(RECOMMENDED, ENTRY, "ja", 3)!,
   ...overrides,
 });
@@ -212,5 +215,80 @@ describe("sessionStorage の読み書き（R-01、FR-010）", () => {
     expect(() => writeOjiReturn(record(), null)).not.toThrow();
     expect(readOjiReturn(null)).toBeNull();
     expect(() => clearOjiReturn(null)).not.toThrow();
+  });
+});
+
+// F25: 自由に聞くの会話を持つ（specs/025-oji-rag の FR-013a、tasks.md T023）
+describe("自由に聞くの会話を持つ（F25）", () => {
+  const FREE: OjiFreeState = {
+    kind: "free",
+    requestId: "11111111-1111-4111-8111-111111111111",
+    consultationId: 21,
+    turns: [
+      {
+        question: "合成の質問だヨ",
+        reply: "合成の答え\n2行目",
+        izakayas: [{ id: 3, name: "架空酒場いち", reason: "合成の理由" }],
+        sources: [{ uri: "https://maps.google.com/?cid=3", title: "架空酒場いち" }],
+      },
+      { question: "合成の2つ目", reply: "雑談の答え", izakayas: [], sources: [] },
+    ],
+    plans: [{ id: 5, name: "合成の旅程表" }],
+    turnsLeft: 1,
+    sending: false,
+    notice: null,
+  };
+  const freeRecord = () => ojiFreeReturnRecordFrom(FREE, ENTRY, "ja", null)!;
+
+  it("往復・旅程表・残りの回数だけを持ち、読み直すと同じ状態に戻る", () => {
+    const raw = JSON.stringify(freeRecord());
+    expect(raw).not.toContain("requestId");
+    const parsed = parseOjiReturnRecord(raw)!;
+    expect(parsed).toEqual(freeRecord());
+    expect(ojiReturnStateOf(parsed)).toEqual({ ...FREE, requestId: "" });
+  });
+
+  it.each([
+    ["送っている間", { ...FREE, sending: true }],
+    ["1回目の答えがまだ", { ...FREE, consultationId: null, turns: [] }],
+    ["往復が無い", { ...FREE, turns: [] }],
+  ])("%s は持たない", (_label, state) => {
+    expect(ojiFreeReturnRecordFrom(state as OjiFreeState, ENTRY, "ja", null)).toBeNull();
+  });
+
+  it("位置が default のときは持たない", () => {
+    expect(ojiFreeReturnRecordFrom(FREE, { key: "default", path: "/izakayas" }, "ja", null)).toBeNull();
+  });
+
+  it.each([
+    ["相談の番号が正の整数でない", (r: OjiReturnRecord) => ({ ...r, free: { ...(r as { free: object }).free, consultationId: 0 } })],
+    ["残りの回数が範囲の外", (r: OjiReturnRecord) => ({ ...r, free: { ...(r as { free: object }).free, turnsLeft: 4 } })],
+    ["往復が無い", (r: OjiReturnRecord) => ({ ...r, free: { ...(r as { free: object }).free, turns: [] } })],
+    [
+      "出典が https でない",
+      (r: OjiReturnRecord) => ({
+        ...r,
+        free: { ...(r as { free: object }).free, turns: [{ question: "q", reply: "a", izakayas: [], sources: [{ uri: "javascript:alert(1)", title: "t" }] }] },
+      }),
+    ],
+    [
+      "店が4つ",
+      (r: OjiReturnRecord) => ({
+        ...r,
+        free: {
+          ...(r as { free: object }).free,
+          turns: [{ question: "q", reply: "a", izakayas: [1, 2, 3, 4].map((id) => ({ id, name: "店", reason: "理由" })), sources: [] }],
+        },
+      }),
+    ],
+    ["知らない mode", (r: OjiReturnRecord) => ({ ...r, mode: "other" })],
+  ])("%s → null", (_label, change) => {
+    expect(parseOjiReturnRecord(JSON.stringify(change(freeRecord())))).toBeNull();
+  });
+
+  it("開き直す決まりは、おすすめと同じ（位置と言語が合うときだけ）", () => {
+    const here = { key: ENTRY.key, pathname: "/izakayas", search: "?random=42", locale: "ja" as Locale, signedIn: true };
+    expect(shouldReopenOji(freeRecord(), here)).toBe(true);
+    expect(shouldReopenOji(freeRecord(), { ...here, locale: "en" })).toBe(false);
   });
 });

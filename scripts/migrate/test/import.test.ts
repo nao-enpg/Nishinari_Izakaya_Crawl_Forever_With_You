@@ -208,11 +208,15 @@ describe("使い方の誤り（終了コード 2）", () => {
     [["staging", "--check", "--places"]],
     [["local", "--data", "--hide-missing"]],
     [["staging", "--check", "--hide-missing"]],
+    // F25（specs/025-oji-rag の research.md R-18）
+    [["staging", "--check", "--embeddings"]],
+    [["staging", "--embeddings", "--rehearse-failure"]],
+    [["staging", "--embeddings", "--hide-missing"]],
   ])("%j", async (argv) => {
     const f = fake();
     expect(await runImport(argv, f.deps)).toBe(2);
     expect(f.text()).toContain(
-      "使い方: pnpm migrate:import <local|staging|production> [--data] [--places [--hide-missing]] [--check | --rehearse-failure]",
+      "使い方: pnpm migrate:import <local|staging|production> [--data] [--places [--hide-missing]] [--embeddings] [--check | --rehearse-failure]",
     );
     expect(f.calls).toEqual([]);
   });
