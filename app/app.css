@@ -225,6 +225,18 @@
   }
 }
 
+/*
+ * シートに文字を打っている間（スマホのキーボードが出ている間）は、後ろのページを消し、地をシートと同じ色にする（app/lib/keyboard-area.ts の
+ * useKeyboardCover）。iPhone の Safari が、シートの下端とキーボードの間に後ろのページを描くため。場所は残すので、スクロールの位置は変わらない
+ */
+html[data-keyboard-cover],
+html[data-keyboard-cover] body {
+  background: var(--card);
+}
+html[data-keyboard-cover] body > :not([data-slot="sheet-content"], [data-slot="sheet-overlay"]) {
+  opacity: 0;
+}
+
 @layer base {
   * {
     @apply border-border;

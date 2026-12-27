@@ -99,3 +99,18 @@ export function useTouchKeyboardArea(): KeyboardArea | null {
   }, []);
   return area;
 }
+
+/**
+ * キーボードが出ている間、シートの後ろのページを消す印（<html> の data-keyboard-cover。見た目は app.css）。
+ * iPhone の Safari は、固定の要素（シートと、後ろを暗くする幕）を見えている範囲の下端で切り、その下（キーボードの上の帯や角の外）に
+ * 後ろのページをそのまま描く（2026-12-27 Nao の実機）。シートを下へのばしても届かないので、ページのほうを消す
+ */
+export function useKeyboardCover(active: boolean): void {
+  useEffect(() => {
+    if (!active) return;
+    document.documentElement.setAttribute("data-keyboard-cover", "");
+    return () => {
+      document.documentElement.removeAttribute("data-keyboard-cover");
+    };
+  }, [active]);
+}

@@ -69,7 +69,7 @@ import { SheetContent, SheetHeader, SheetTitle } from "~/components/ui/sheet";
 import { messages, useLocale, useT, type Locale, type Messages } from "~/i18n";
 import { fillMessage } from "~/i18n/fill";
 import { withoutRandom } from "~/lib/izakaya-search";
-import { useTouchKeyboardArea, type KeyboardArea } from "~/lib/keyboard-area";
+import { useKeyboardCover, useTouchKeyboardArea, type KeyboardArea } from "~/lib/keyboard-area";
 import { navItems } from "~/lib/nav-items";
 import { OJI_OTHERS_MAX, OJI_QUESTION_COUNT, OJI_USER_DAILY_LIMIT } from "~/lib/oji/limits";
 import { clearOjiReturn, ojiFreeReturnRecordFrom, ojiReturnRecordFrom, writeOjiReturn } from "~/lib/oji/return-state";
@@ -607,6 +607,7 @@ export function OjiSheet({
   const distanceOf = useOjiDistance(t);
   // スマホのキーボードが出ている間は、シートを見えている範囲に収める（差分台帳 A-005。パソコンでは null のまま）
   const keyboardArea = useTouchKeyboardArea();
+  useKeyboardCover(keyboardArea !== null);
   const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // 収めた後、打っている欄と「送る」が箱の下の端に来るように、箱だけを流す
