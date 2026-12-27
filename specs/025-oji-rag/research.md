@@ -126,7 +126,7 @@ S-01 が B（1回で両方）になったので、Gemini を呼ぶ前に、そ�
 | 欄の名前（読み上げ・見出し） | おぢに聞くこと | Your question |
 | 欄の中の薄い字 | 例: 静かに飲める立ち飲みある？ | e.g. A quiet standing bar? |
 | 送るボタン | 送る | Send |
-| 残りの往復 | あと{n}回聞けます | {n} more questions |
+| 残りの往復（2026-12-27 に Nao が直した） | このおぢにはあと{n}回聞けます | Questions left in this chat: {n} |
 | 3往復目の後 | この相談はここまでだヨ。また聞いてネ😊 | That's all for this chat. Ask me again anytime 😊 |
 | 新しく相談する | 新しく相談する | Start a new chat |
 | 空・長すぎ | 1〜200文字で書いてください | Please write 1 to 200 characters |

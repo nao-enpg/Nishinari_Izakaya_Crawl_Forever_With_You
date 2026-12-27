@@ -44,6 +44,8 @@ export type OjiLogInput = {
   maps?: boolean;
   sources?: number;
   fallback?: boolean;
+  /** 3問の後のおすすめ（answer）だけ: 答えのうち、どの店にも合わなかった問の数（2026-12-27） */
+  missed?: number;
 };
 
 export type OjiLog = {
@@ -57,6 +59,7 @@ export type OjiLog = {
   maps?: boolean;
   sources?: number;
   fallback?: boolean;
+  missed?: number;
 };
 
 const RESULTS: ReadonlySet<string> = new Set(OJI_LOG_RESULTS);
@@ -86,5 +89,6 @@ export function ojiLogLine(input: OjiLogInput): string {
     log.sources = count(input.sources);
     log.fallback = input.fallback === true;
   }
+  if (log.step === "answer" && input.missed !== undefined) log.missed = count(input.missed);
   return JSON.stringify(log);
 }

@@ -165,3 +165,13 @@ describe("ojiLogLine（F25 の ask）", () => {
     );
   });
 });
+
+describe("拾えなかった問の数（missed。2026-12-27）", () => {
+  const base = { result: "ok", ms: 1, inputTokens: 1, outputTokens: 1 } as const;
+  it("answer で数を渡したときだけ出す（0 も出す）", () => {
+    expect(JSON.parse(ojiLogLine({ ...base, step: "answer", missed: 0 })).missed).toBe(0);
+    expect(JSON.parse(ojiLogLine({ ...base, step: "answer", missed: 2 })).missed).toBe(2);
+    expect(JSON.parse(ojiLogLine({ ...base, step: "answer" }))).not.toHaveProperty("missed");
+    expect(JSON.parse(ojiLogLine({ ...base, step: "others", missed: 1 }))).not.toHaveProperty("missed");
+  });
+});

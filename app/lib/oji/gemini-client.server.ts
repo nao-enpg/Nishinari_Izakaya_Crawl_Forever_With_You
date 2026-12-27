@@ -1,6 +1,6 @@
 // Gemini の呼び出し（specs/010-oji-consult の contracts/gemini.md の 1・4、research.md S-07・R-04・R-07、FR-016・FR-017・FR-017b）。
 // - SDK を足さず、fetch で REST の generateContent を呼ぶ。ヘッダーは content-type と x-goog-api-key の2つだけ（新しい Headers で作る。
-//   Cookie・Authorization・ブラウザの値を付けない）。打ち切りは 8 秒（AbortSignal.timeout）。1つの要求で呼ぶのは1回だけ（呼ぶ側の決まり）
+//   Cookie・Authorization・ブラウザの値を付けない）。打ち切りは 8 秒、3問の答えから選ぶおすすめは 13 秒（AbortSignal.timeout）。1つの要求で呼ぶのは1回だけ（呼ぶ側の決まり）
 // - 受けるのは OjiPromptInput と設定（モデル名・キー）だけ。ユーザー・セッション・要求（Request）の型と値は読み込まない（R-04）
 // - 結果: キーが無い → 呼ばずに resting、429 → resting、打ち切り → timeout、ほかの 4xx・5xx・通信の失敗・JSON でない・検査に合わない → failed
 //   （状態の番号だけを持ち、応答の文は持たない）。200 で検査を通る → 成功と、入力と出力（考えた分を含む）のトークンの数
@@ -17,10 +17,17 @@ import {
   type OjiQuestionOutput,
   type OjiRecommendOutput,
 } from "./output.server";
-import { buildGeminiRequest, type OjiPromptInput } from "./prompt.server";
+import { buildGeminiRequest, choosesFromAnswers, type OjiPromptInput } from "./prompt.server";
 
 /** 1回の呼び出しの打ち切り（ミリ秒。R-02・R-07） */
 export const GEMINI_TIMEOUT_MS = 8_000;
+/** 3問の答えから選ぶおすすめ（考える量 medium）の打ち切り（ミリ秒。シートの待ち 15 秒の内。2026-12-27） */
+export const GEMINI_RECOMMEND_TIMEOUT_MS = 13_000;
+
+/** 段に合わせた打ち切りの時間 */
+export function geminiTimeoutMs(input: Pick<OjiPromptInput, "step" | "mode">): number {
+  return choosesFromAnswers(input) ? GEMINI_RECOMMEND_TIMEOUT_MS : GEMINI_TIMEOUT_MS;
+}
 
 const ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models/";
 
@@ -66,7 +73,12 @@ export type GeminiCheckOptions = {
 function checkOutput(input: OjiPromptInput, value: unknown, options: GeminiCheckOptions): OjiGeminiOutput | null {
   if (input.step === "recommend") {
     const listed = new Set((input.izakayas ?? []).map((shop) => shop.id));
-    const output = parseRecommendOutput(value, listed, { mode: input.mode, wantReaction: input.wantReaction });
+    const output = parseRecommendOutput(value, listed, {
+      mode: input.mode,
+      wantReaction: input.wantReaction,
+      // おまかせの答えは条件にしないので数えない
+      questionNos: input.turns.flatMap((turn, index) => (turn.omakase ? [] : [index + 1])),
+    });
     return output === null ? null : { kind: "recommend", ...output };
   }
   const output = parseQuestionOutput(value, input.step, {
@@ -91,7 +103,7 @@ export async function callGemini(input: OjiPromptInput, config: GeminiConfig, op
       method: "POST",
       headers,
       body: JSON.stringify(buildGeminiRequest(input)),
-      signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+      signal: AbortSignal.timeout(geminiTimeoutMs(input)),
     });
   } catch (error) {
     const timedOut = error instanceof Error && error.name === "TimeoutError";

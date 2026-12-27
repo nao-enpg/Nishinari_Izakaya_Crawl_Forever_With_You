@@ -431,7 +431,7 @@ export const ja = {
       placeholder: "例: 静かに飲める立ち飲みある？",
       send: "送る",
       count: "{n}/{max}",
-      turns_left: "あと{n}回聞けます",
+      turns_left: "このおぢにはあと{n}回聞けます",
       finished: "この相談はここまでだヨ。また聞いてネ😊",
       new_chat: "新しく相談する",
       invalid: "1〜200文字で書いてください",
