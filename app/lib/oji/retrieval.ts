@@ -2,9 +2,10 @@
 // D1 を読まない純粋な関数。読み込みと isolate のメモリは embeddings.server.ts。
 // - 店の点数 = 店のベクトルの近さと、その店のクチコミの近さの一番高いものの、大きいほう。同点は店の番号の小さい順
 // - 載せている店（shops に渡した店）だけを残して上位 limit 店。クチコミは店ごとに近い順に reviewsPerShop 件まで
-// - 必ず入れる店: 今の質問と前の質問に載せている店の店名がそのまま入っている店（NFKC にそろえ空白を除いて比べる。3文字未満の店名は比べない）と、
+// - 必ず入れる店: 今の質問と前の質問に載せている店の店名（略したものを含む。shop-names.ts）が入っている店と、
 //   前の往復ですすめた店。新しい往復のものから順に枠の先に入れ、limit を超えたら古い往復のものを落とす
 import { dotQuantized } from "./embedding-codec";
+import { shopsNamedIn } from "./shop-names";
 
 export type EmbeddingRow = {
   kind: "shop" | "review";
@@ -41,27 +42,6 @@ export type RankInput = {
   limit: number;
   reviewsPerShop: number;
 };
-
-/** 店名の突き合わせの形（NFKC・空白を除く・英字は小文字） */
-export function nameKey(text: string): string {
-  return text.normalize("NFKC").replace(/\s+/gu, "").toLowerCase();
-}
-
-/** 店名が短すぎて比べない長さ（未満） */
-const NAME_MIN_LENGTH = 3;
-
-/** 文の中に店名がそのまま入っている店の番号（店の番号の小さい順） */
-export function shopsNamedIn(text: string, shops: readonly { id: number; name: string }[]): number[] {
-  const haystack = nameKey(text);
-  if (haystack === "") return [];
-  return shops
-    .filter((shop) => {
-      const key = nameKey(shop.name);
-      return Array.from(key).length >= NAME_MIN_LENGTH && haystack.includes(key);
-    })
-    .map((shop) => shop.id)
-    .sort((a, b) => a - b);
-}
 
 /** 上位の店を選ぶ。ベクトルが1行も無ければ空 */
 export function rankShops(input: RankInput): RankedShop[] {
