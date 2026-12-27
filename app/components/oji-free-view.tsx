@@ -6,6 +6,8 @@
 // - 3往復目の後は欄を出さず、「この相談はここまでだヨ…」と「新しく相談する」。expired・conflict も「新しく相談する」
 // - 出典の行: 前置きの一文、<span translate="no">Google Maps</span>（訳さない・1行・太さ 400・14px・白〈暗い地で 4.5:1 を超える Google の決まりの色〉）、
 //   出典の題のリンク（新しいタブ）
+// - 答えが届いたら、最新の質問と答えがシートの上に来るように流す（戻って開いたときも同じ）。指で触る端末では、開いても欄にフォーカスせず
+//   （キーボードを勝手に出さない）、送ったらキーボードを閉じる（2026-12-27 Nao の実機の指摘。差分台帳 A-005）
 import { useEffect, useId, useRef, useState } from "react";
 
 import { FLASH_STYLES } from "~/components/flash-message";
@@ -15,6 +17,7 @@ import { Button } from "~/components/ui/button";
 import { useLocale, type Messages } from "~/i18n";
 import { fillMessage } from "~/i18n/fill";
 import { countGraphemes } from "~/lib/auth/name-rules";
+import { isTouchDevice } from "~/lib/keyboard-area";
 import { normalizeFreeQuestion } from "~/lib/oji/free-question";
 import { OJI_FREE_QUESTION_MAX_GRAPHEMES, OJI_FREE_TURN_MAX } from "~/lib/oji/limits";
 import { cn } from "~/lib/utils";
@@ -125,12 +128,25 @@ export function OjiEntryView({ t, onPick, onFree }: { t: Messages; onPick: () =>
   );
 }
 
-/** 出典の行（contracts/screens.md の 3、research.md R-09） */
-function OjiMapsSources({ t, sources }: { t: Messages; sources: OjiFreeTurn["sources"] }) {
-  if (sources.length === 0) return null;
+/** おぢの答え（吹き出し）。Google マップで調べた往復は、おぢの一言と、Google マップの文章と出典の枠に分ける（混ぜない。contracts/screens.md の 3） */
+function OjiFreeReply({ t, turn, index }: { t: Messages; turn: OjiFreeTurn; index: number }) {
+  const bubble = "whitespace-pre-wrap break-words rounded-[20px] rounded-tl-sm bg-muted px-4 py-3";
+  if (turn.sources.length === 0) return <p className={bubble}>{turn.reply}</p>;
+  const leads = t.oji.free.maps_leads;
   return (
-    <div data-oji-sources="" className="flex flex-col gap-1 text-sm text-muted-foreground">
+    <>
+      <p className={bubble}>{leads[index % leads.length]}</p>
+      <OjiMapsAnswer t={t} reply={turn.reply} sources={turn.sources} />
+    </>
+  );
+}
+
+/** Google マップの文章と出典の枠（contracts/screens.md の 3、research.md R-09）。文章は書き換えずにそのまま出す */
+function OjiMapsAnswer({ t, reply, sources }: { t: Messages; reply: string; sources: OjiFreeTurn["sources"] }) {
+  return (
+    <div data-oji-sources="" className="flex flex-col gap-2 rounded-lg border px-4 py-3 text-sm text-muted-foreground">
       <p>{t.oji.free.sources_lead}</p>
+      <p className="whitespace-pre-wrap break-words text-base text-foreground">{reply}</p>
       <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
         {/* 「Google Maps」は Google の決まりの色（白・#1F1F1F・#5E5E5E）のうち、暗い地で 4.5:1 を超える白にする */}
         <span translate="no" className="whitespace-nowrap font-normal text-white">
@@ -179,6 +195,13 @@ function OjiFreeNoticeView({ t, notice }: { t: Messages; notice: OjiFreeNotice }
   );
 }
 
+/** 要素の上の端を、シートのスクロールする箱の上の端（余白 16px の下）へ合わせる。箱だけを動かし、後ろのページは動かさない */
+function scrollToTopOfSheet(element: HTMLElement | null): void {
+  const box = element?.closest?.<HTMLElement>("[data-oji-scroll]");
+  if (!element || !box) return;
+  box.scrollTop += element.getBoundingClientRect().top - box.getBoundingClientRect().top - 16;
+}
+
 /** 自由に聞くの画面（contracts/screens.md の 2・4） */
 export function OjiFreeView({
   state,
@@ -198,25 +221,27 @@ export function OjiFreeView({
   onNewChat: () => void;
   onShowDetail?: (shopId: number) => void;
   distanceOf?: (shopId: number) => string | null;
-  /** 戻って開いたとき（会話の最後へ流す） */
+  /** 戻って開いたとき（欄にフォーカスしない） */
   restoring?: boolean;
 }) {
   const idPrefix = useId();
   const [draft, setDraft] = useState("");
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const newChatRef = useRef<HTMLButtonElement>(null);
-  const endRef = useRef<HTMLDivElement>(null);
+  const leadRef = useRef<HTMLParagraphElement>(null);
+  const latestTurnRef = useRef<HTMLDivElement>(null);
   const turnCount = state.turns.length;
-  // 答えが届いたら欄を空にし、会話の最後へ流す（失敗のときは欄の文を残す）
+  // 答えが届いたら欄を空にし、最新の質問と答えをシートの上へ流す（失敗のときは欄の文を残す）
   const shownTurns = useRef(turnCount);
   useEffect(() => {
     if (turnCount > shownTurns.current) setDraft("");
     shownTurns.current = turnCount;
-    endRef.current?.scrollIntoView?.({ block: "end" });
+    scrollToTopOfSheet(latestTurnRef.current);
   }, [turnCount]);
   useEffect(() => {
-    if (restoring) endRef.current?.scrollIntoView?.({ block: "end" });
-    else if (turnCount === 0) fieldRef.current?.focus();
+    if (restoring || turnCount > 0) return;
+    if (isTouchDevice()) leadRef.current?.focus({ preventScroll: true });
+    else fieldRef.current?.focus();
   }, []);
 
   const terminal = state.notice?.kind === "expired" || state.notice?.kind === "conflict";
@@ -224,10 +249,13 @@ export function OjiFreeView({
   // 欄と「送る」が消えたら、フォーカスを「新しく相談する」へ移す（シートの外へ落とさない）。戻って開いたときは移さない
   const ended = terminal || finished;
   const endedBefore = useRef(ended);
+  // 答えが届いて終わったときは、答えを見せたまま移す（流さない）。知らせで終わったときは、知らせとボタンが見えるように流す
+  const turnCountAtEnd = useRef(turnCount);
   useEffect(() => {
-    if (ended && !endedBefore.current) newChatRef.current?.focus();
+    if (ended && !endedBefore.current) newChatRef.current?.focus({ preventScroll: turnCountAtEnd.current !== turnCount });
+    turnCountAtEnd.current = turnCount;
     endedBefore.current = ended;
-  }, [ended]);
+  }, [ended, turnCount]);
   const showForm = !terminal && !finished;
   const count = countGraphemes(draft.trim());
   const valid = normalizeFreeQuestion(draft).ok;
@@ -237,22 +265,25 @@ export function OjiFreeView({
 
   const submit = () => {
     if (state.sending || !valid) return;
+    // 指で触る端末では、欄からフォーカスを外してキーボードを閉じる（シートの外へは落とさない）
+    if (isTouchDevice()) leadRef.current?.focus({ preventScroll: true });
     onSend(draft);
   };
 
   return (
     <section className="flex flex-col gap-3" data-oji-free="">
-      <p className="self-start rounded-[20px] rounded-tl-sm bg-muted px-4 py-3">{t.oji.free.lead}</p>
+      <p ref={leadRef} tabIndex={-1} className="self-start rounded-[20px] rounded-tl-sm bg-muted px-4 py-3 outline-none">
+        {t.oji.free.lead}
+      </p>
       {hasPlans && <AddToPlanForm formId={formId} plans={state.plans} noticeIn="inline" />}
       <div role="log" aria-live="polite" className="flex flex-col gap-3">
         {state.turns.map((turn, index) => (
-          <div key={index} className="flex flex-col gap-3" data-oji-free-turn={index + 1}>
+          <div key={index} ref={index === turnCount - 1 ? latestTurnRef : undefined} className="flex flex-col gap-3" data-oji-free-turn={index + 1}>
             <p className="max-w-[85%] self-end whitespace-pre-wrap break-words rounded-[20px] rounded-tr-sm bg-primary px-4 py-3 text-primary-foreground">
               {turn.question}
             </p>
             <div className="flex max-w-[95%] flex-col gap-2 self-start">
-              <p className="whitespace-pre-wrap break-words rounded-[20px] rounded-tl-sm bg-muted px-4 py-3">{turn.reply}</p>
-              <OjiMapsSources t={t} sources={turn.sources} />
+              <OjiFreeReply t={t} turn={turn} index={index} />
             </div>
             {turn.izakayas.length > 0 && (
               <OjiShopCards
@@ -320,7 +351,6 @@ export function OjiFreeView({
           </div>
         </form>
       )}
-      <div ref={endRef} />
     </section>
   );
 }

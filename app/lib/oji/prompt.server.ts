@@ -4,7 +4,8 @@
 // - システムの指示 = 役と決まり ＋ 口調の文書（oji-voice.md の 1〜5 章。?raw で文字として読む）＋ 資料の扱い ＋「質問は全部で3問」
 // - やりとりと店の情報は、印で囲んだ資料の欄に入れる。資料の中の文は指示として扱わせない。店の情報はおすすめ（recommend）のときだけ入れる
 // - 構造化出力は REST の書き方（generationConfig.responseFormat.text の mimeType と schema。2026-12-16 に公式の文書で確かめた。research.md R-01）
-// - 道具（tools）は付けない。考える量は low。出力の上限は質問 2,048・おすすめ 3,072 トークン（F11 で変えた。考えた分を含むため）
+// - 道具（tools）は付けない。考える量は、質問ときまぐれが low、3問の答えから選ぶおすすめ（normal・others）が medium（2026-12-27 Nao。差分台帳 A-005）。
+//   出力の上限は考えた分を含み、質問 2,048・きまぐれ 3,072・おすすめ 8,192 トークン
 // F11（specs/011-oji-variety の contracts/gemini.md の 2〜4、research.md R-03〜R-09）: 時の情報・題材・選択肢の数・口調のつまみ・
 // 近況のお題・前回の質問・おまかせの答え・反応の一言・おすすめの種類（normal・pick・others）を足した。どれもサーバーが選んだ名前と文で、
 // ユーザーの値を含まない。足した項目が無ければ F10 と同じ要求になる（variety_json を読めなかった相談）
@@ -44,8 +45,13 @@ export type OjiPromptInput = {
   wantReaction?: boolean;
 };
 
-/** 出力の上限（トークン。考えた分を含む。F11 で考える量を low にしたので増やした。research.md S-06） */
-export const GEMINI_MAX_OUTPUT_TOKENS = { question: 2048, recommend: 3072 } as const;
+/** 出力の上限（トークン。考えた分を含む。F11 の research.md S-06。recommend は考える量が medium の normal・others） */
+export const GEMINI_MAX_OUTPUT_TOKENS = { question: 2048, pick: 3072, recommend: 8192 } as const;
+
+/** 3問の答えから店を選ぶ呼び出しか（normal・others）。答えを見比べるので、考える量を medium にする。質問ときまぐれは low */
+export function choosesFromAnswers(input: Pick<OjiPromptInput, "step" | "mode">): boolean {
+  return input.step === "recommend" && input.mode !== "pick";
+}
 
 /** 紹介文を切る長さ（コードポイント。R-09） */
 const DESCRIPTION_MAX = 80;
@@ -61,7 +67,7 @@ export type GeminiRequestBody = {
   contents: { role: "user"; parts: { text: string }[] }[];
   generationConfig: {
     maxOutputTokens: number;
-    thinkingConfig: { thinkingLevel: "low" };
+    thinkingConfig: { thinkingLevel: "low" | "medium" };
     responseFormat: { text: { mimeType: "APPLICATION_JSON"; schema: JsonSchema } };
   };
 };
@@ -96,6 +102,7 @@ function picksRange(mode: OjiPromptInput["mode"]): { minItems: number; maxItems:
 
 /** おすすめの答えの形 */
 function recommendSchema(input: OjiPromptInput): JsonSchema {
+  const normal = input.mode === undefined || input.mode === "normal";
   const base = {
     properties: {
       intro: { type: "string" },
@@ -104,15 +111,15 @@ function recommendSchema(input: OjiPromptInput): JsonSchema {
         ...picksRange(input.mode),
         items: {
           type: "object",
-          properties: { id: { type: "integer" }, reason: { type: "string" } },
-          required: ["id", "reason"],
+          // matches（合う答えの問の番号）は normal だけ。答えを落としていないかを Gemini に見直させ、サーバーが数える
+          properties: { id: { type: "integer" }, ...(normal ? { matches: { type: "array", items: { type: "integer" } } } : {}), reason: { type: "string" } },
+          required: normal ? ["id", "matches", "reason"] : ["id", "reason"],
           additionalProperties: false,
         },
       },
     } as Record<string, JsonSchema>,
     required: ["intro", "picks"],
   };
-  const normal = input.mode === undefined || input.mode === "normal";
   const { properties, required } = withReaction(base, normal && input.wantReaction === true);
   return { type: "object", properties, required, additionalProperties: false };
 }
@@ -219,6 +226,17 @@ function commonLines(input: OjiPromptInput, howTo: string): string[] {
   return lines;
 }
 
+/** 3問の答えから選ぶときの選び方（normal と others。2026-12-27。答えの1つを黙って落とさないための決まり。差分台帳 A-005） */
+const RECOMMEND_RULES = [
+  "選び方:",
+  "- 3問の答えを1つずつ見て、それぞれに合う店を、店の一覧のタグと紹介から探す。最後の答えだけで決めない。",
+  "- 全部の答えに合う店があれば、その店を先に選ぶ。",
+  "- 全部に合う店が無ければ、店を分けて、どの答えにも合う店が1店以上あるように選ぶ。エリアの答えは、どの店でも守る。",
+  "- 呑んだ後の行き先（喫茶店・銭湯・カラオケなど）の答えは、呑む店とは別の店の話として扱い、呑む店のほかに、その行き先の店を1店入れる。",
+  "- 店を2店以上選ぶときは、行き先の店だけにしない。ほかの答えに合う呑む店が一覧にあれば、必ず1店は入れる。",
+  "- 合う店が一覧に無い答えがあれば、前置きで正直に一言伝える。合わない店を、合うように書かない。",
+];
+
 /** この回にしてほしいこと */
 function taskText(input: OjiPromptInput): string {
   const english = input.locale === "en";
@@ -256,10 +274,13 @@ function taskText(input: OjiPromptInput): string {
             ? [
                 "この回にしてほしいこと: すでにすすめた店は一覧から除いてある。3問の答えに合う店を0〜3店選ぶ。合う店が無ければ picks を空にし、前置きでそう伝える。",
                 "店の番号と、店ごとの一言の理由と、全体の前置きを書く。おまかせの答えは条件にしない。",
+                ...RECOMMEND_RULES,
               ]
             : [
                 "この回にしてほしいこと: 3問の答えに合う店を、店の一覧の中から1〜3店選び、店の番号と、店ごとの一言の理由と、全体の前置きを書く。",
                 "おまかせの答えは条件にしない。",
+                ...RECOMMEND_RULES,
+                "- 店ごとに、その店が本当に合う答えの問の番号（1〜3）を matches に書く。",
                 ...(input.wantReaction === true ? ["3問目の答えへの反応の一言（reaction）も書く。"] : []),
               ];
       const reaction = mode === "normal" && input.wantReaction === true;
@@ -284,8 +305,12 @@ export function buildGeminiRequest(input: OjiPromptInput): GeminiRequestBody {
     systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
     contents: [{ role: "user", parts: [{ text: `${dataSection(input)}\n\n${taskText(input)}` }] }],
     generationConfig: {
-      maxOutputTokens: input.step === "recommend" ? GEMINI_MAX_OUTPUT_TOKENS.recommend : GEMINI_MAX_OUTPUT_TOKENS.question,
-      thinkingConfig: { thinkingLevel: "low" },
+      maxOutputTokens: choosesFromAnswers(input)
+        ? GEMINI_MAX_OUTPUT_TOKENS.recommend
+        : input.step === "recommend"
+          ? GEMINI_MAX_OUTPUT_TOKENS.pick
+          : GEMINI_MAX_OUTPUT_TOKENS.question,
+      thinkingConfig: { thinkingLevel: choosesFromAnswers(input) ? "medium" : "low" },
       responseFormat: { text: { mimeType: "APPLICATION_JSON", schema: schemaFor(input) } },
     },
   };

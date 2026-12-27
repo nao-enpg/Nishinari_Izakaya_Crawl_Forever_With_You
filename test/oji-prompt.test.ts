@@ -212,14 +212,16 @@ describe("要求の形", () => {
   });
 
   // F11 で直した（specs/011-oji-variety の contracts/gemini.md の 1、research.md S-06、FR-007、tasks.md T018）
-  it("maxOutputTokens は質問 2,048・おすすめ 3,072。考える量は low", () => {
-    expect(GEMINI_MAX_OUTPUT_TOKENS).toEqual({ question: 2048, recommend: 3072 });
+  // 2026-12-27 Nao: おすすめ（3問の後・ほかの店も）だけ考える量を medium にし、考えた分だけ出力の上限を広げた（差分台帳 A-005）
+  it("maxOutputTokens は質問 2,048・おすすめ 8,192。考える量は質問が low、おすすめが medium", () => {
+    expect(GEMINI_MAX_OUTPUT_TOKENS).toEqual({ question: 2048, pick: 3072, recommend: 8192 });
     expect(buildGeminiRequest(firstJa).generationConfig.maxOutputTokens).toBe(2048);
     expect(buildGeminiRequest(nextJa).generationConfig.maxOutputTokens).toBe(2048);
-    expect(buildGeminiRequest(recommendJa).generationConfig.maxOutputTokens).toBe(3072);
-    for (const input of [firstJa, nextJa, recommendJa]) {
+    expect(buildGeminiRequest(recommendJa).generationConfig.maxOutputTokens).toBe(8192);
+    for (const input of [firstJa, nextJa]) {
       expect(buildGeminiRequest(input).generationConfig.thinkingConfig).toEqual({ thinkingLevel: "low" });
     }
+    expect(buildGeminiRequest(recommendJa).generationConfig.thinkingConfig).toEqual({ thinkingLevel: "medium" });
   });
 
   it("構造化出力は responseFormat.text（mimeType と schema。REST の書き方）", () => {
@@ -252,7 +254,7 @@ describe("要求の形", () => {
     });
   });
 
-  it("おすすめのスキーマ（前置きと 1〜3 店の番号と理由）", () => {
+  it("おすすめのスキーマ（前置きと 1〜3 店の番号・合う問の番号・理由）", () => {
     expect(buildGeminiRequest(recommendJa).generationConfig.responseFormat.text.schema).toEqual({
       type: "object",
       properties: {
@@ -263,8 +265,8 @@ describe("要求の形", () => {
           maxItems: 3,
           items: {
             type: "object",
-            properties: { id: { type: "integer" }, reason: { type: "string" } },
-            required: ["id", "reason"],
+            properties: { id: { type: "integer" }, matches: { type: "array", items: { type: "integer" } }, reason: { type: "string" } },
+            required: ["id", "matches", "reason"],
             additionalProperties: false,
           },
         },
@@ -495,11 +497,36 @@ describe("F11: 反応の一言とおすすめの種類", () => {
     expect(text).toContain("picks を空に");
   });
 
-  it("どの種類のおすすめも、出力の上限は 3,072、考える量は low", () => {
-    for (const mode of ["normal", "pick", "others"] as const) {
+  it("3問の答えから選ぶおすすめ（normal・others）は medium と 8,192、きまぐれ（pick）は low と 3,072 のまま", () => {
+    for (const mode of ["normal", "others"] as const) {
       const config = buildGeminiRequest({ ...recommendJa, mode }).generationConfig;
-      expect(config.maxOutputTokens).toBe(3072);
-      expect(config.thinkingConfig).toEqual({ thinkingLevel: "low" });
+      expect(config.maxOutputTokens).toBe(8192);
+      expect(config.thinkingConfig).toEqual({ thinkingLevel: "medium" });
     }
+    const pick = buildGeminiRequest({ ...recommendJa, mode: "pick", turns: [] }).generationConfig;
+    expect(pick.maxOutputTokens).toBe(3072);
+    expect(pick.thinkingConfig).toEqual({ thinkingLevel: "low" });
+  });
+
+  it("3問の後のおすすめ: 全部に合う店を先に選び、無ければ店を分けて全問を拾い、呑んだ後の行き先を1店入れ、拾えない答えは前置きで伝える指示が入る", () => {
+    for (const locale of ["ja", "en"] as const) {
+      const text = userText(buildGeminiRequest({ ...recommendJa, locale }));
+      expect(text).toContain("全部の答えに合う店があれば、その店を先に選ぶ");
+      expect(text).toContain("店を分けて");
+      expect(text).toContain("最後の答えだけで決めない");
+      expect(text).toContain("呑んだ後");
+      expect(text).toContain("前置きで正直に");
+      expect(text).toContain("matches");
+    }
+  });
+
+  it("ほかの店も: 3問の後のおすすめと同じ選び方の指示が入り、合う問の番号は求めない。きまぐれには選び方の指示が入らない", () => {
+    const others: OjiPromptInput = { ...recommendJa, mode: "others" };
+    const text = userText(buildGeminiRequest(others));
+    for (const rule of ["最後の答えだけで決めない", "全部の答えに合う店があれば、その店を先に選ぶ", "店を分けて", "行き先の店だけにしない", "前置きで正直に"]) expect(text).toContain(rule);
+    expect(text).not.toContain("matches");
+    const pick: OjiPromptInput = { ...recommendJa, mode: "pick", turns: [] };
+    expect(userText(buildGeminiRequest(pick))).not.toContain("最後の答えだけで決めない");
+    for (const input of [others, pick]) expect((picksOf(input).items as Schema).properties).not.toHaveProperty("matches");
   });
 });

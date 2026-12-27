@@ -107,8 +107,16 @@ describe("応答から次の状態を作る（contracts/http.md の 2）", () =>
 describe("自由に聞くの画面（contracts/screens.md の 2）", () => {
   it("自由に聞くの文言（2026-12-27 関門1で Nao が承認した案）", () => {
     expect(messages.ja.oji.free.lead).toBe("なんでも聞いてネ。おぢが載せてる店から探すヨ😉");
-    expect(messages.ja.oji.free.turns_left).toBe("あと{n}回聞けます");
-    expect(messages.ja.oji.free.sources_lead).toBe("次の Google マップの情報も使って答えました");
+    expect(messages.ja.oji.free.turns_left).toBe("このおぢにはあと{n}回聞けます");
+    expect(messages.en.oji.free.turns_left).toBe("Questions left in this chat: {n}");
+    expect(messages.ja.oji.free.sources_lead).toBe("Google マップの案内");
+    expect(messages.ja.oji.free.maps_leads).toHaveLength(3);
+    expect(messages.en.oji.free.maps_leads).toHaveLength(3);
+    // おぢ構文だけ。関西弁は使わない（oji-voice.md。2026-12-27 Nao）
+    for (const lead of messages.ja.oji.free.maps_leads) {
+      expect(lead).toMatch(/[ヨネ]\p{Emoji_Presentation}/u);
+      expect(lead).not.toMatch(/やで|ええ|やな|とる|へん|おおきに/);
+    }
   });
 
   it.each(LOCALES)("%s: 始めは一言・ラベルつきの欄（複数行）・0/200・送る（中身が無いので押せない）。残りの回数は出さない", (locale) => {
@@ -133,12 +141,32 @@ describe("自由に聞くの画面（contracts/screens.md の 2）", () => {
     expect(html).toContain('<span translate="no" class="whitespace-nowrap font-normal text-white">Google Maps</span>');
     expect(html).toMatch(/<a href="https:\/\/maps\.google\.com\/\?cid=3" target="_blank" rel="noopener noreferrer"[^>]*>架空酒場いち<\/a>/);
     expect(html.match(/<article/g)).toHaveLength(1);
-    expect(html).toContain("あと2回聞けます");
+    expect(html).toContain("このおぢにはあと2回聞けます");
   });
 
-  it("出典が無ければ出典の行を出さない", () => {
+  it("出典があるときは、おぢの吹き出しに一言を出し、Google マップの文章は出典と同じ別の枠に、そのまま出す（混ぜない）", () => {
+    const turn = answered().turns[0]!;
+    const html = render({ ...answered(), turns: [turn, { ...turn, question: "2つめの質問" }, { ...turn, question: "3つめの質問" }] });
+    const frames = html.split("data-oji-sources").slice(1);
+    expect(frames).toHaveLength(3);
+    for (const [index, frame] of frames.entries()) {
+      // 枠の中: 見出し → 文章 → Google Maps の表記と出典
+      const order = [messages.ja.oji.free.sources_lead, "合成の答えだヨ\n2行目", ">Google Maps<", "架空酒場いち"].map((text) => frame.indexOf(text));
+      expect(order.every((at, i) => at > (order[i - 1] ?? 0))).toBe(true);
+      // 一言は往復ごとに替え、枠の前（別の吹き出し）に出す
+      const lead = messages.ja.oji.free.maps_leads[index]!;
+      expect(html.indexOf(lead)).toBeGreaterThan(-1);
+      expect(frame.split("</div>")[0]).not.toContain(lead);
+    }
+    // 文章は枠の中の1回だけ（吹き出しには出さない）
+    expect(html.match(/合成の答えだヨ/g)).toHaveLength(3);
+  });
+
+  it("出典が無ければ、答えをおぢの吹き出しに出し、Google マップの一言と枠を出さない", () => {
     const state = answered();
     const html = render({ ...state, turns: [{ ...state.turns[0]!, sources: [] }] });
+    expect(html).toContain("合成の答えだヨ\n2行目");
+    expect(html).not.toContain(messages.ja.oji.free.maps_leads[0]);
     expect(html).not.toContain("data-oji-sources");
     expect(html).not.toContain("Google Maps");
   });
@@ -190,7 +218,15 @@ describe("フォーカス（contracts/screens.md の 2）", () => {
     </MemoryRouter>
   );
 
-  it("始めは質問の欄にフォーカス", async () => {
+  it("指で触る端末では、始めに質問の欄へフォーカスしない（キーボードを勝手に出さない）。シートの中のおぢの一言へ移す", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+    (window as unknown as { matchMedia: unknown }).matchMedia = (query: string) => ({ matches: query === "(pointer: coarse)" });
+    const mounted = await mount(document, view(ojiFreeInitialState(REQUEST_ID)));
+    expect(document.activeElement).toBe(mounted.container.findAll("p")[0]);
+    expect(mounted.container.findAll("p")[0]!.textContent).toBe(messages.ja.oji.free.lead);
+  });
+
+  it("始めは質問の欄にフォーカス（パソコン）", async () => {
     const mounted = await mount(document, view(ojiFreeInitialState(REQUEST_ID)));
     expect(document.activeElement).toBe(mounted.container.findAll("textarea")[0]);
   });

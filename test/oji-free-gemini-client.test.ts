@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { OjiFreePromptInput } from "../app/lib/oji/free-prompt.server";
-import { callFreeGemini, readMapsSources } from "../app/lib/oji/gemini-client.server";
+import { callFreeGemini, callFreeMaps, readMapsSources } from "../app/lib/oji/gemini-client.server";
 
 const FAKE_KEY = "test-gemini-key";
 const MODEL = "gemini-3.5-flash-lite";
@@ -15,7 +15,6 @@ const INPUT: OjiFreePromptInput = {
   history: [],
   izakayas: [{ id: 3, name: "架空酒場いち", description: "", tags: [], reviews: [] }],
   time: { day: "平日", band: "夜", season: "冬" },
-  mapsTool: true,
   thinkingLevel: "low",
 };
 
@@ -23,7 +22,7 @@ function geminiBody(output: unknown, grounding?: unknown) {
   return {
     candidates: [
       {
-        content: { role: "model", parts: [{ text: JSON.stringify(output) }] },
+        content: { role: "model", parts: [{ text: typeof output === "string" ? output : JSON.stringify(output) }] },
         finishReason: "STOP",
         ...(grounding === undefined ? {} : { groundingMetadata: grounding }),
       },
@@ -48,31 +47,15 @@ afterEach(() => {
 });
 
 describe("callFreeGemini", () => {
-  it("道具を付けて呼び、答えと出典とトークンを返す", async () => {
-    stubFetch(() =>
-      Response.json(
-        geminiBody(
-          { reply: "夜11時までやって", picks: [{ id: 3, reason: "ここ" }] },
-          { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=1", title: "架空酒場いち" } }] },
-        ),
-      ),
-    );
+  it("道具を付けずに呼び、答えとトークンを返す", async () => {
+    stubFetch(() => Response.json(geminiBody({ reply: "夜11時までやって", picks: [{ id: 3, reason: "ここ" }] })));
     const result = await callFreeGemini(INPUT, { model: MODEL, apiKey: FAKE_KEY }, 8000);
     expect(result).toEqual({
       ok: true,
       status: 200,
       output: { reply: "夜11時までやって", picks: [{ id: 3, reason: "ここ" }] },
       usage: { inputTokens: 5000, outputTokens: 400 },
-      sources: [{ uri: "https://maps.google.com/?cid=1", title: "架空酒場いち" }],
     });
-    expect(bodies[0]).toMatchObject({ tools: [{ googleMaps: {} }] });
-    expect(bodies[0]).not.toHaveProperty("toolConfig");
-  });
-
-  it("道具を付けないときは出典を読まない", async () => {
-    stubFetch(() => Response.json(geminiBody({ reply: "ある", picks: [] }, { groundingChunks: [{ maps: { uri: "https://x", title: "x" } }] })));
-    const result = await callFreeGemini({ ...INPUT, mapsTool: false }, { model: MODEL, apiKey: FAKE_KEY }, 8000);
-    expect(result.ok && result.sources).toEqual([]);
     expect(bodies[0]).not.toHaveProperty("tools");
   });
 
@@ -83,7 +66,7 @@ describe("callFreeGemini", () => {
     expect(bodies).toHaveLength(0);
   });
 
-  it("400（道具の組み合わせで断られた）は failed、429 は resting", async () => {
+  it("400 は failed、429 は resting", async () => {
     stubFetch(() => new Response("bad", { status: 400 }));
     expect(await callFreeGemini(INPUT, { model: MODEL, apiKey: FAKE_KEY }, 8000)).toMatchObject({ ok: false, reason: "failed", status: 400 });
     vi.restoreAllMocks();
@@ -99,6 +82,61 @@ describe("callFreeGemini", () => {
       status: 200,
       usage: { inputTokens: 5000, outputTokens: 400 },
     });
+  });
+});
+
+describe("callFreeMaps（Google マップだけの文章）", () => {
+  const GROUNDING = { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=1", title: "架空酒場いち", placeId: "p1" } }] };
+  const call = (apiKey: string | undefined = FAKE_KEY) => callFreeMaps(INPUT, { model: MODEL, apiKey }, 8000, ["p1", "p2"]);
+
+  it("道具だけを付けて呼び、文章（太字の印は外す）と出典とトークンを返す", async () => {
+    stubFetch(() => Response.json(geminiBody("夜は **23:00** までだヨ\n\n\n\nまた来てネ", GROUNDING)));
+    expect(await call()).toEqual({
+      ok: true,
+      status: 200,
+      reply: "夜は 23:00 までだヨ\n\nまた来てネ",
+      sources: [{ uri: "https://maps.google.com/?cid=1", title: "架空酒場いち" }],
+      otherPlace: false,
+      usage: { inputTokens: 5000, outputTokens: 400 },
+    });
+    expect(bodies[0]).toMatchObject({ tools: [{ googleMaps: {} }] });
+    expect((bodies[0] as { generationConfig: object }).generationConfig).not.toHaveProperty("responseFormat");
+  });
+
+  it("出典が無ければ sources は空（使うかは呼ぶ側が決める）", async () => {
+    stubFetch(() => Response.json(geminiBody("分からないヨ")));
+    expect(await call()).toMatchObject({ ok: true, sources: [], otherPlace: false });
+  });
+
+  it.each([
+    ["別の店", [{ maps: { uri: "https://a", title: "A", placeId: "other" } }]],
+    ["聞かれた店と別の店が混ざる", [{ maps: { uri: "https://a", title: "A", placeId: "p1" } }, { maps: { uri: "https://b", title: "B", placeId: "other" } }]],
+    ["店の番号が無い", [{ maps: { uri: "https://a", title: "A" } }]],
+    ["https でない出典が別の店", [{ maps: { uri: "https://a", title: "A", placeId: "p1" } }, { maps: { uri: "http://b", title: "B", placeId: "other" } }]],
+  ])("出典が聞かれた店だけでなければ（%s）、出典を返さない（使わせない）", async (_label, groundingChunks) => {
+    stubFetch(() => Response.json(geminiBody("水曜日が休みだヨ", { groundingChunks })));
+    expect(await call()).toMatchObject({ ok: true, sources: [], otherPlace: true });
+  });
+
+  it("店の番号は、places/ が付いた形（公式文書の形）でも同じ店とみなす", async () => {
+    stubFetch(() => Response.json(geminiBody("水曜日が休みだヨ", { groundingChunks: [{ maps: { uri: "https://a", title: "A", placeId: "places/p1" } }] })));
+    expect(await call()).toMatchObject({ ok: true, otherPlace: false, sources: [{ uri: "https://a" }] });
+  });
+
+  it("聞かれた2店の出典なら、どちらも返す", async () => {
+    stubFetch(() => Response.json(geminiBody("どちらも月曜日が休みだヨ", { groundingChunks: ["p1", "p2"].map((p) => ({ maps: { uri: `https://${p}`, title: p, placeId: p } })) })));
+    expect(await call()).toMatchObject({ ok: true, otherPlace: false, sources: [{ uri: "https://p1" }, { uri: "https://p2" }] });
+  });
+
+  it("リンクを含む・長すぎる・空の文章、400、キーなしは失敗", async () => {
+    for (const bad of ["https://example.com を見てネ", "あ".repeat(601), " "]) {
+      stubFetch(() => Response.json(geminiBody(bad, GROUNDING)));
+      expect(await call()).toMatchObject({ ok: false, reason: "failed", status: 200 });
+      vi.restoreAllMocks();
+    }
+    stubFetch(() => new Response("bad", { status: 400 }));
+    expect(await call()).toMatchObject({ ok: false, reason: "failed", status: 400 });
+    expect(await callFreeMaps(INPUT, { model: MODEL, apiKey: undefined }, 8000, ["p1"])).toMatchObject({ ok: false, reason: "resting", status: null });
   });
 });
 

@@ -3,8 +3,8 @@
 // - 画面を持たない経路（resource route）。loader は、いつも 404 を投げる。action は Response.json() で返す（方法の 404 だけは投げる）
 // - 確かめの順: 方法 → ログイン（401）→ 本文（400。CSRF は Worker の入口で確かめ済み）→ 持ち主（404）→ 文が消えた・最後の往復から1時間（409 expired）
 //   → 状態と往復の番号（409 conflict）。往復は1つの文で先に取り、同時の二重送信は片方だけが Gemini を呼ぶ
-// - 1往復: 質問の埋め込み（3 秒）→ 近い順に12店（必ず入れる店を含む）→ 資料 → Gemini（1回。店のことを聞かれたときだけ Google マップの道具。
-//   道具つきで断られた・読めない答えで、経過が 5 秒以内なら道具を外して1回だけ呼び直す）→ 1回の batch() で記録（3往復目は文も消す）
+// - 1往復: 質問の埋め込み（3 秒）→ 近い順に12店（必ず入れる店を含む）→ 資料 → Gemini（JSON の答え。店のことを聞かれたときは、Google マップだけの文章も
+//   同時に呼び、出典つきで返ったらその文章を答えにする。使えなければ JSON の答えのまま。差分台帳 A-005）→ 1回の batch() で記録（3往復目は文も消す）
 // - サーバーは、要求を受けてから 13 秒を超えて Gemini を呼ばない（シートの待ちは 15 秒）
 // - 誰の相談かは、セッションのユーザーの番号だけで決める。Gemini への要求は OjiFreePromptInput（ユーザーの値を持てない型）だけで作る
 // - Google マップの出典は D1 に保存しない（応答にだけ入れる。FR-019）
@@ -33,17 +33,16 @@ import {
   releaseFreeTurn,
   type OjiFreeSpend,
 } from "~/lib/oji/free.server";
-import { callFreeGemini, type FreeGeminiCallResult, type GeminiUsage, type OjiMapsSource } from "~/lib/oji/gemini-client.server";
+import { callFreeGemini, callFreeMaps, type FreeGeminiCallResult, type FreeMapsCallResult, type GeminiUsage, type OjiMapsSource } from "~/lib/oji/gemini-client.server";
 import {
   OJI_EMBED_QUERY_TIMEOUT_MS,
   OJI_FREE_BUDGET_MS,
   OJI_FREE_EXPIRE_MS,
   OJI_FREE_REVIEWS_PER_SHOP,
-  OJI_FREE_RETRY_WITHIN_MS,
   OJI_FREE_SHOP_COUNT,
   OJI_FREE_TURN_MAX,
 } from "~/lib/oji/limits";
-import { shouldUseMapsTool } from "~/lib/oji/maps-decision";
+import { mapsShopIds } from "~/lib/oji/maps-decision";
 import { ojiLogLine, type OjiLogResult } from "~/lib/oji/oji-log.server";
 import { parseAskBody } from "~/lib/oji/request.server";
 import { rankShops, type PreviousTurn } from "~/lib/oji/retrieval";
@@ -90,8 +89,10 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
   const elapsed = () => Date.now() - startedAt;
   let usage: GeminiUsage = NO_USAGE;
   let geminiStatus: number | null = null;
-  let mapsTool = false;
+  let mapsUsed = false;
+  let mapsStatus: number | null = null;
   let fallback = false;
+  let otherPlace = false;
   let sourceCount = 0;
   const respond = (body: AskResponseBody, status: number, result?: OjiLogResult) => {
     if (result !== undefined) {
@@ -103,9 +104,11 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
           ms: elapsed(),
           inputTokens: usage.inputTokens,
           outputTokens: usage.outputTokens,
-          maps: mapsTool,
+          maps: mapsUsed,
+          ...(mapsStatus !== null ? { mapsStatus } : {}),
           sources: sourceCount,
           fallback,
+          otherPlace,
         }),
       );
     }
@@ -270,42 +273,57 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
     });
     if (izakayas.length === 0) return await fail("failed");
 
-    mapsTool = shouldUseMapsTool({ question, shops: sources.shops, previousRecommendedIds: previous.flatMap((turn) => turn.recommendedIds) });
+    // 店のことを聞かれたときに Google マップで調べる店（聞かれた店だけ。S-02）
+    const mapsShops = mapsShopIds({ question, shops: sources.shops, previousRecommendedIds: previous.flatMap((turn) => turn.recommendedIds) }).flatMap(
+      (id) => izakayas.find((shop) => shop.id === id) ?? [],
+    );
+    mapsUsed = mapsShops.length > 0;
     const promptInput: OjiFreePromptInput = {
       locale,
       question,
       history,
       izakayas,
       time: timeOfDayJst(now),
-      mapsTool,
       thinkingLevel: thinkingLevelFrom((env as Env & { GEMINI_THINKING_LEVEL?: string }).GEMINI_THINKING_LEVEL),
     };
     const config = { model: env.GEMINI_MODEL, apiKey: (env as Env & GeminiSecretEnv).GEMINI_API_KEY };
-    const addCall = (result: FreeGeminiCallResult, withTool: boolean) => {
+    const addCall = (result: FreeGeminiCallResult | FreeMapsCallResult, maps: boolean) => {
       if (result.ok || result.status !== null || result.reason !== "resting") {
         spend.geminiCalls += 1;
-        if (withTool) spend.mapsCalls += 1;
+        if (maps) spend.mapsCalls += 1;
       }
       spend.usage = { inputTokens: spend.usage.inputTokens + result.usage.inputTokens, outputTokens: spend.usage.outputTokens + result.usage.outputTokens };
       usage = spend.usage;
-      geminiStatus = result.status;
     };
-    const budget = () => Math.min(GEMINI_CALL_MAX_MS, OJI_FREE_BUDGET_MS - elapsed());
-    let gemini = await callFreeGemini(promptInput, config, budget());
-    addCall(gemini, mapsTool);
-    // 道具つきで断られた（4xx）・読めない答えで、経過が 5 秒以内なら、道具を外して1回だけ呼び直す（S-01 の B）
-    const refused = !gemini.ok && gemini.reason === "failed" && gemini.status !== null && gemini.status >= 400 && gemini.status < 500;
-    const unreadable = !gemini.ok && gemini.reason === "failed" && gemini.status === 200;
-    if (mapsTool && (refused || unreadable) && elapsed() <= OJI_FREE_RETRY_WITHIN_MS) {
-      fallback = true;
-      gemini = await callFreeGemini({ ...promptInput, mapsTool: false }, config, budget());
-      addCall(gemini, false);
+    const budget = Math.min(GEMINI_CALL_MAX_MS, OJI_FREE_BUDGET_MS - elapsed());
+    // Gemini は Google マップの道具と JSON の形を一緒に受けないので、2つに分けて同時に呼ぶ（どちらも投げない）
+    const [gemini, maps] = await Promise.all([
+      callFreeGemini(promptInput, config, budget),
+      mapsUsed
+        ? callFreeMaps(
+            { ...promptInput, izakayas: mapsShops },
+            config,
+            budget,
+            mapsShops.flatMap((shop) => shopById.get(shop.id)?.placeId ?? []),
+          )
+        : null,
+    ]);
+    addCall(gemini, false);
+    geminiStatus = gemini.status;
+    if (maps !== null) {
+      addCall(maps, true);
+      mapsStatus = maps.status;
+      fallback = !maps.ok;
+      otherPlace = maps.ok && maps.otherPlace;
     }
     if (!gemini.ok) return await fail(gemini.reason);
 
     const names = new Map(izakayas.map((shop) => [shop.id, shop.name] as const));
     const picks = gemini.output.picks.map((pick) => ({ id: pick.id, name: names.get(pick.id) ?? "", reason: clip(pick.reason, REASON_MAX) }));
-    const sourcesOut = gemini.sources.map((source) => ({ uri: source.uri, title: clip(source.title, SOURCE_TITLE_MAX) }));
+    // 出典の無い文章と、聞かれた店と違う店の出典の文章は使わない（Google マップの情報は、出典と一緒に出す決まり。FR-019）。文章は混ぜずに、どちらか片方をそのまま出す
+    const grounded = maps !== null && maps.ok && maps.sources.length > 0 ? maps : null;
+    const reply = grounded?.reply ?? gemini.output.reply;
+    const sourcesOut = (grounded?.sources ?? []).map((source) => ({ uri: source.uri, title: clip(source.title, SOURCE_TITLE_MAX) }));
     sourceCount = sourcesOut.length;
     const turn = claimedTurn!;
     const ok = await recordFreeTurn(env.DB, {
@@ -313,7 +331,7 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
       userId: user.id,
       turn,
       question,
-      reply: gemini.output.reply,
+      reply,
       mapsUsed: sourcesOut.length > 0,
       picks: picks.map(({ id, reason }) => ({ id, reason })),
       spend,
@@ -332,7 +350,7 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
         kind: "free_answer",
         consultationId: consultationId!,
         turn,
-        reply: gemini.output.reply,
+        reply,
         izakayas: picks,
         plans: sources.plans,
         sources: sourcesOut,

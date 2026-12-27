@@ -69,6 +69,7 @@ import { SheetContent, SheetHeader, SheetTitle } from "~/components/ui/sheet";
 import { messages, useLocale, useT, type Locale, type Messages } from "~/i18n";
 import { fillMessage } from "~/i18n/fill";
 import { withoutRandom } from "~/lib/izakaya-search";
+import { useTouchKeyboardArea, type KeyboardArea } from "~/lib/keyboard-area";
 import { navItems } from "~/lib/nav-items";
 import { OJI_OTHERS_MAX, OJI_QUESTION_COUNT, OJI_USER_DAILY_LIMIT } from "~/lib/oji/limits";
 import { clearOjiReturn, ojiFreeReturnRecordFrom, ojiReturnRecordFrom, writeOjiReturn } from "~/lib/oji/return-state";
@@ -604,12 +605,24 @@ export function OjiSheet({
   const { state, answer, pick, others, retry, moveFocus, othersPhrase, rememberDetail, chooseFree, sendFree, newChat, choosePick, freePhrase } =
     useOjiConsultation(open, random, restore, restoreFocusShopId);
   const distanceOf = useOjiDistance(t);
+  // スマホのキーボードが出ている間は、シートを見えている範囲に収める（差分台帳 A-005。パソコンでは null のまま）
+  const keyboardArea = useTouchKeyboardArea();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // 収めた後、打っている欄と「送る」が箱の下の端に来るように、箱だけを流す
+    const box = scrollRef.current;
+    const active = document.activeElement;
+    if (keyboardArea === null || box === null || active === null || !box.contains(active)) return;
+    const target = active.closest("form") ?? active;
+    box.scrollTop += target.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom + SCROLL_PADDING;
+  }, [keyboardArea?.height]);
   const loading = state.kind === "loading";
   // 戻って開いたときは、Radix に閉じるボタンへ移させず、押した「詳細を見る」へ移す（OjiRecommendedView。R-04）
   const restoring = restore !== null && state === restore;
 
   return (
     <SheetContent
+      style={keyboardArea === null ? undefined : keyboardSheetStyle(keyboardArea)}
       closeLabel={t.oji.sheet.close}
       aria-describedby={undefined}
       onCloseAutoFocus={onCloseAutoFocus}
@@ -619,7 +632,7 @@ export function OjiSheet({
         <img src="/images/oji.png" alt="" width={58} height={124} className="h-10 w-auto shrink-0" />
         <SheetTitle>{t.oji.sheet.title}</SheetTitle>
       </SheetHeader>
-      <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
+      <div ref={scrollRef} data-oji-scroll="" className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
         {loading && (
           <div className="flex flex-1 items-center justify-center py-8">
             <img
@@ -694,6 +707,17 @@ export function ojiLoadingState(step: "start" | "answer" | "pick", random: () =>
 function thinkingPhraseIndex(random: () => number): number {
   const count = messages.ja.oji.sheet.thinkingPhrases.length;
   return Math.min(count - 1, Math.max(0, Math.floor(random() * count)));
+}
+
+/** スクロールする箱の余白（p-4） */
+const SCROLL_PADDING = 16;
+
+/**
+ * キーボードが出ている間のシートの形。中身は見えている範囲（area）にちょうど収め、地だけをその下（キーボードの裏）へ画面1つ分のばす
+ * （iPhone のキーボードは透けたり角が丸かったりして、裏の一覧がのぞくため）
+ */
+function keyboardSheetStyle(area: KeyboardArea): React.CSSProperties {
+  return { top: area.top, bottom: "auto", height: `calc(${area.height}px + 100vh)`, paddingBottom: "100vh" };
 }
 
 /** 考え中の知らせ（いつも置き、考え中のときだけ選んだ一言を入れる。読み上げは role="status"。F10・F11 US4） */

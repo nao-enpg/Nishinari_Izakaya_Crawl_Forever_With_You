@@ -5,7 +5,7 @@
 F10 の共通の決まり（POST だけ、JSON の本文、`userContext` で 401、ユーザーの値を受けない、相談の番号は本文、`Cache-Control: no-store`、`type: "oji"` のログの1行）と、状態の一覧（F10 の 1）は、新しい口にもそのまま当てはまる。変えるのは次の2つ。
 
 - **本文の大きさの上限**: `POST /oji/ask` だけ 8,192 バイト（200 書記素の質問〈絵文字の合成を含む。2,000 コード単位まで〉が UTF-8 で収まるため）。ほかの口は 1,024 バイトのまま。
-- **1つの要求で呼ぶ Gemini**: `POST /oji/ask` は、埋め込み1回と生成1回（店のことを聞かれたときは Google マップの道具を付ける。断られたら道具を外して1回だけ呼び直す。research.md S-01・R-04）。3問の口は今のまま（生成1回。埋め込みなし）。
+- **1つの要求で呼ぶ Gemini**: `POST /oji/ask` は、埋め込み1回と生成1回（店のことを聞かれたときは、Google マップだけの文章の生成をもう1回、同時に呼ぶ。research.md S-01・R-04）。3問の口は今のまま（生成1回。埋め込みなし）。
 
 ## 1. `POST /oji/consultations`・`/oji/answers`・`/oji/pick`・`/oji/others`（変えるところ）
 
@@ -44,5 +44,5 @@ F10 の共通の決まり（POST だけ、JSON の本文、`userContext` で 401
 
 ## 3. ログの1行（`type: "oji"`）
 
-- `step` に `ask` を足し、`maps`（道具を付けたか）・`sources`（出典の数）・`fallback`（道具を外して呼び直したか）を足す（`ms` は今もある）。質問の文・答えの文・ベクトル・店の番号・相談の番号は出さない。
+- `step` に `ask` を足し、`maps`（Google マップを調べたか）・`mapsStatus`（その呼び出しの応答の状態の番号）・`sources`（出典の数）・`fallback`（調べた文章が失敗で、サイトだけの答えにしたか）・`otherPlace`（出典が聞かれた店と違い、使わなかったとき。true のときだけ）を足す（`ms` は今もある）。質問の文・答えの文・ベクトル・店の番号・相談の番号は出さない。
 - 定期処理の1行（research.md R-12）: `job` が `oji-embeddings`（`made`・`removed`・`ms`）と `oji-free-cleanup`（`cleared`・`ms`）。番号・本文・ベクトルは出さない。

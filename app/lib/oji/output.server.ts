@@ -13,9 +13,9 @@ import { OJI_FREE_REPLY_MAX } from "./limits";
 export type OjiQuestionOutput = { greeting: string | null; question: string; choices: string[]; reaction?: string | null };
 /**
  * おすすめ（recommend）の答え。picks は載っている店の番号だけ（normal 1〜3 店、pick 1 店、others 0〜3 店。重ならない）。
- * reaction は反応を求めたときだけある（F11。合わなければ null）
+ * reaction は反応を求めたときだけある（F11。合わなければ null）。missed は、どの店にも合わなかった問の数（normal で問の番号を渡したときだけ。ログに出す）
  */
-export type OjiRecommendOutput = { intro: string; picks: { id: number; reason: string }[]; reaction?: string | null };
+export type OjiRecommendOutput = { intro: string; picks: { id: number; reason: string }[]; reaction?: string | null; missed?: number };
 
 /** 質問の答えの検査の選びもの（F11） */
 export type OjiQuestionParseOptions = {
@@ -31,6 +31,8 @@ export type OjiRecommendParseOptions = {
   mode?: "normal" | "pick" | "others";
   /** 反応の一言を求めたか（normal のときだけ） */
   wantReaction?: boolean;
+  /** 条件にする問の番号（おまかせの問を除く。normal のときだけ使い、拾えなかった数を missed に入れる） */
+  questionNos?: readonly number[];
 };
 
 /** 文の長さの上限（コードポイント） */
@@ -76,14 +78,16 @@ const nextSchema = z.strictObject({ question: text(QUESTION_MAX), choices: choic
 const nextWithReactionSchema = z.strictObject({ question: text(QUESTION_MAX), choices: choicesSchema, ...reactionField });
 
 const pickSchema = z.strictObject({ id: z.int(), reason: text(REASON_MAX) });
-/** おすすめの答えの形（種類ごとの店の数。反応は normal で求めたときだけ受ける） */
-function recommendSchema(min: number, max: number, wantReaction: boolean) {
-  const picks = z.array(pickSchema).min(min).max(max);
+/** 合う問の番号（matches）も受ける形。unknown で受け、形が違ってもおすすめを失敗にしない */
+const pickWithMatchesSchema = z.strictObject({ id: z.int(), matches: z.unknown().optional(), reason: text(REASON_MAX) });
+/** おすすめの答えの形（種類ごとの店の数。反応は normal で求めたときだけ、matches は normal だけ受ける） */
+function recommendSchema(min: number, max: number, wantReaction: boolean, withMatches = false) {
+  const picks = z.array(withMatches ? pickWithMatchesSchema : pickSchema).min(min).max(max);
   return wantReaction ? z.strictObject({ intro: text(INTRO_MAX), picks, ...reactionField }) : z.strictObject({ intro: text(INTRO_MAX), picks });
 }
 const recommendSchemas = {
-  normal: recommendSchema(1, 3, false),
-  normalWithReaction: recommendSchema(1, 3, true),
+  normal: recommendSchema(1, 3, false, true),
+  normalWithReaction: recommendSchema(1, 3, true, true),
   pick: recommendSchema(1, 1, false),
   others: recommendSchema(0, 3, false),
 };
@@ -123,20 +127,26 @@ const responseSchema = z.object({
  * 候補が無い・STOP でない（MAX_TOKENS など）・文が無い・JSON でないときは失敗
  */
 export function readGeminiJson(responseBody: unknown): { ok: true; value: unknown } | { ok: false } {
-  const parsed = responseSchema.safeParse(responseBody);
-  if (!parsed.success) return { ok: false };
-  const candidate = parsed.data.candidates[0]!;
-  if (candidate.finishReason !== "STOP") return { ok: false };
-  const answer = (candidate.content?.parts ?? [])
-    .filter((part) => part.thought !== true)
-    .map((part) => part.text ?? "")
-    .join("");
-  if (answer.trim() === "") return { ok: false };
+  const answer = readGeminiText(responseBody);
+  if (answer === null) return { ok: false };
   try {
     return { ok: true, value: JSON.parse(answer) };
   } catch {
     return { ok: false };
   }
+}
+
+/** 応答の本文から、答えの文を取り出す（決まりは readGeminiJson と同じ）。無ければ null */
+export function readGeminiText(responseBody: unknown): string | null {
+  const parsed = responseSchema.safeParse(responseBody);
+  if (!parsed.success) return null;
+  const candidate = parsed.data.candidates[0]!;
+  if (candidate.finishReason !== "STOP") return null;
+  const answer = (candidate.content?.parts ?? [])
+    .filter((part) => part.thought !== true)
+    .map((part) => part.text ?? "")
+    .join("");
+  return answer.trim() === "" ? null : answer;
 }
 
 /**
@@ -170,7 +180,8 @@ export function parseQuestionOutput(value: unknown, step: "first" | "next", opti
  * おすすめの答えを確かめる。載っていない店の番号と、重なった番号（後のもの）は捨てる。1店も残らなければ失敗。
  * listedIds は、Gemini に渡した載っている店の番号。
  * F11: pick は1店だけ。others は 0〜3 店で、Gemini が 0 店を返したら店の無い答え（none）として通し、店を返したのに全部捨てたら失敗。
- * 反応を求めたとき（normal）は reaction を受け、合わなければ反応だけ null にする
+ * 反応を求めたとき（normal）は reaction を受け、合わなければ反応だけ null にする。
+ * 問の番号を渡したとき（normal）は、残した店の matches に出てこない問の数を missed に入れる（数えるだけで、失敗にはしない）
  */
 export function parseRecommendOutput(
   value: unknown,
@@ -186,13 +197,17 @@ export function parseRecommendOutput(
   if (mode === "others" && parsed.data.picks.length === 0) return { intro: parsed.data.intro, picks: [], ...reaction };
   const seen = new Set<number>();
   const picks: OjiRecommendOutput["picks"] = [];
+  const matched = new Set<unknown>();
   for (const pick of parsed.data.picks) {
     if (!listedIds.has(pick.id) || seen.has(pick.id)) continue;
     seen.add(pick.id);
     picks.push({ id: pick.id, reason: pick.reason });
+    const matches = (pick as { matches?: unknown }).matches;
+    if (Array.isArray(matches)) for (const no of matches) matched.add(no);
   }
   if (picks.length === 0) return null;
-  return { intro: parsed.data.intro, picks, ...reaction };
+  const missed = mode === "normal" && options.questionNos !== undefined ? { missed: options.questionNos.filter((no) => !matched.has(no)).length } : {};
+  return { intro: parsed.data.intro, picks, ...reaction, ...missed };
 }
 
 // ---- F25 自由に聞く（specs/025-oji-rag の contracts/gemini.md の 2、research.md R-08） ----
@@ -205,6 +220,12 @@ const FREE_REPLY_MAX = OJI_FREE_REPLY_MAX;
 /** reply に入れてはいけないもの（改行は段落に使ってよいので、改行のほかの制御文字だけを止める） */
 const FREE_REPLY_FORBIDDEN = /http|www\.|[<>]|[\u0000-\u0009\u000B-\u001F\u007F-\u009F]|[\u202A-\u202E\u2066-\u2069]/iu;
 
+/** 答えの文を確かめる（改行は3つ以上続けない形にそろえる。空・600 字超え・禁じたものを含むなら null） */
+export function parseFreeReply(value: string): string | null {
+  const reply = value.replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  return codePoints(reply) < 1 || codePoints(reply) > FREE_REPLY_MAX || FREE_REPLY_FORBIDDEN.test(reply) ? null : reply;
+}
+
 /**
  * 自由に聞くの答えを確かめる。reply は空でなく 600 字まで（改行は3つ以上続けない形にそろえる）。picks は形の合うものだけを見て、
  * 渡した店の番号だけを残し、重なりは前を残し、3店まで。reply が合わなければ失敗（null）
@@ -214,8 +235,8 @@ export function parseFreeOutput(value: unknown, listedIds: ReadonlySet<number>):
   const record = value as Record<string, unknown>;
   if (Object.keys(record).some((key) => key !== "reply" && key !== "picks")) return null;
   if (typeof record.reply !== "string" || !Array.isArray(record.picks)) return null;
-  const reply = record.reply.replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-  if (codePoints(reply) < 1 || codePoints(reply) > FREE_REPLY_MAX || FREE_REPLY_FORBIDDEN.test(reply)) return null;
+  const reply = parseFreeReply(record.reply);
+  if (reply === null) return null;
   const picks: { id: number; reason: string }[] = [];
   for (const item of record.picks) {
     const parsed = pickSchema.safeParse(item);

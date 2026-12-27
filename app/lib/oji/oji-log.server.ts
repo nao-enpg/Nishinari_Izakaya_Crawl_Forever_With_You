@@ -40,10 +40,16 @@ export type OjiLogInput = {
   ms: number;
   inputTokens: number;
   outputTokens: number;
-  /** F25（ask だけ）: Google マップの道具を付けたか・出典の数・道具を外して呼び直したか */
+  /** F25（ask だけ）: Google マップを調べたか・出典の数・調べた文章が失敗でサイトだけの答えにしたか */
   maps?: boolean;
   sources?: number;
   fallback?: boolean;
+  /** ask だけ: Google マップの呼び出しの応答の状態の番号（応答が無ければ無し。2026-12-27） */
+  mapsStatus?: number;
+  /** ask だけ: Google マップの出典が、聞かれた店と違う店だったので使わなかったか（そのときだけ書く。2026-12-27） */
+  otherPlace?: boolean;
+  /** 3問の後のおすすめ（answer）だけ: 答えのうち、どの店にも合わなかった問の数（2026-12-27） */
+  missed?: number;
 };
 
 export type OjiLog = {
@@ -57,6 +63,9 @@ export type OjiLog = {
   maps?: boolean;
   sources?: number;
   fallback?: boolean;
+  mapsStatus?: number;
+  otherPlace?: boolean;
+  missed?: number;
 };
 
 const RESULTS: ReadonlySet<string> = new Set(OJI_LOG_RESULTS);
@@ -85,6 +94,9 @@ export function ojiLogLine(input: OjiLogInput): string {
     log.maps = input.maps === true;
     log.sources = count(input.sources);
     log.fallback = input.fallback === true;
+    if (typeof input.mapsStatus === "number" && Number.isInteger(input.mapsStatus)) log.mapsStatus = input.mapsStatus;
+    if (input.otherPlace === true) log.otherPlace = true;
   }
+  if (log.step === "answer" && input.missed !== undefined) log.missed = count(input.missed);
   return JSON.stringify(log);
 }

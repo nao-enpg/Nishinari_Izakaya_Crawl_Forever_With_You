@@ -242,14 +242,14 @@ export async function failFreeConsultation(db: Db, args: { consultationId: numbe
 
 // ---- 探す材料（research.md R-04 の 2・R-06・R-07） ----
 
-/** 載せている店（番号・店名・紹介・タグ）と、その人の旅程表と、ベクトルの版の番号を batch() の1回で読む */
+/** 載せている店（番号・店名・紹介・タグ・place_id〈Google マップの出典との突き合わせだけに使い、Gemini に送らない〉）と、その人の旅程表と、ベクトルの版の番号を batch() の1回で読む */
 export async function readFreeSources(db: Db, userId: number): Promise<{
-  shops: { id: number; name: string; description: string; tags: string[] }[];
+  shops: { id: number; name: string; description: string; tags: string[]; placeId: string }[];
   plans: { id: number; name: string | null }[];
   version: number;
 }> {
   const [shopResult, tagResult, planResult, versionResult] = await db.batch([
-    db.prepare(`SELECT id, name, description FROM izakayas WHERE hidden = 0 AND place_id IS NOT NULL ORDER BY id`),
+    db.prepare(`SELECT id, name, description, place_id FROM izakayas WHERE hidden = 0 AND place_id IS NOT NULL ORDER BY id`),
     db.prepare(
       `SELECT it.izakaya_id, t.name FROM izakaya_tags it JOIN tags t ON t.id = it.tag_id JOIN izakayas i ON i.id = it.izakaya_id ` +
         `WHERE i.hidden = 0 AND i.place_id IS NOT NULL ORDER BY t.sort_order, t.id`,
@@ -265,11 +265,12 @@ export async function readFreeSources(db: Db, userId: number): Promise<{
   }
   const versionRow = (versionResult?.results as { version: number }[] | undefined)?.[0];
   return {
-    shops: ((shopResult?.results ?? []) as { id: number; name: string; description: string | null }[]).map((row) => ({
+    shops: ((shopResult?.results ?? []) as { id: number; name: string; description: string | null; place_id: string }[]).map((row) => ({
       id: row.id,
       name: row.name,
       description: row.description ?? "",
       tags: tags.get(row.id) ?? [],
+      placeId: row.place_id,
     })),
     plans: ((planResult?.results ?? []) as { id: number; name: string | null }[]).map((row) => ({ id: row.id, name: row.name })),
     version: typeof versionRow?.version === "number" ? versionRow.version : 0,

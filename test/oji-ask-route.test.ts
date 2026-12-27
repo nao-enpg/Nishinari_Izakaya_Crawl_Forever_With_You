@@ -31,16 +31,20 @@ const LISTED = SYNTHETIC_SEED_EXTRAS.filter((e) => !e.hidden && e.placeId !== nu
 const SHOP_NAMES = new Map(SYNTHETIC_SEED_DATASET.izakayas.map((shop) => [shop.id, shop.name] as const));
 /** 3文字以上の店名の、載せている店（店名で Google マップの道具を付ける確かめ） */
 const NAMED_SHOP = LISTED.find((id) => Array.from((SHOP_NAMES.get(id) ?? "").replace(/\s/g, "")).length >= 3)!;
+/** 出典の店の番号の形（place_id のまま。2026-12-27 に本物の応答で確かめた）。place_id は合成データの形 */
+const NAMED_PLACE = `synthetic-place-${String(NAMED_SHOP).padStart(4, "0")}`;
 
 type Reply = { reply: string; picks: { id: number; reason: string }[] };
 type GeminiPlan = { status?: number; output?: unknown; grounding?: unknown; throwTimeout?: boolean };
 
 let geminiCalls: CapturedGemini[] = [];
+let mapsCalls: CapturedGemini[] = [];
 let embedCalls = 0;
 
-/** 埋め込みと生成の差し替え。gemini は呼ばれた順の番号（0 から）で答えを決める */
-function stubApis(options: { embed?: { status?: number }; gemini?: (index: number) => GeminiPlan } = {}): void {
+/** 埋め込みと生成の差し替え。gemini は JSON の答えの、maps は Google マップだけの文章の呼び出し（それぞれ呼ばれた順の番号〈0 から〉で答えを決める） */
+function stubApis(options: { embed?: { status?: number }; gemini?: (index: number) => GeminiPlan; maps?: (index: number) => GeminiPlan } = {}): void {
   geminiCalls = [];
+  mapsCalls = [];
   embedCalls = 0;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
@@ -51,17 +55,20 @@ function stubApis(options: { embed?: { status?: number }; gemini?: (index: numbe
       return Response.json({ embedding: { values: syntheticEmbedding(body.content.parts[0]!.text) } });
     }
     if (url !== ENDPOINT) throw new Error(`想定の外の宛先: ${url}`);
-    geminiCalls.push({ url, method: init?.method, headers: [...new Headers(init?.headers).entries()], body: String(init?.body ?? "") });
-    const plan = options.gemini?.(geminiCalls.length - 1) ?? {};
+    const captured = { url, method: init?.method, headers: [...new Headers(init?.headers).entries()], body: String(init?.body ?? "") };
+    const withMaps = "tools" in (JSON.parse(captured.body) as object);
+    const calls = withMaps ? mapsCalls : geminiCalls;
+    calls.push(captured);
+    const plan = (withMaps ? options.maps : options.gemini)?.(calls.length - 1) ?? {};
     if (plan.throwTimeout === true) throw new DOMException("timeout", "TimeoutError");
     if ((plan.status ?? 200) !== 200) return new Response("no", { status: plan.status });
-    const sent = JSON.parse(geminiCalls.at(-1)!.body) as { contents: { parts: { text: string }[] }[] };
+    const sent = JSON.parse(captured.body) as { contents: { parts: { text: string }[] }[] };
     const ids = [...sent.contents[0]!.parts[0]!.text.matchAll(/番号 (\d+)｜/g)].map((m) => Number(m[1]));
-    const output: Reply = (plan.output as Reply | undefined) ?? { reply: "ここがええヨ", picks: ids.slice(0, 2).map((id) => ({ id, reason: "合う" })) };
+    const output = plan.output ?? (withMaps ? "夜まで開いてるみたいだヨ" : { reply: "ここがええヨ", picks: ids.slice(0, 2).map((id) => ({ id, reason: "合う" })) } satisfies Reply);
     return Response.json({
       candidates: [
         {
-          content: { role: "model", parts: [{ text: JSON.stringify(output) }] },
+          content: { role: "model", parts: [{ text: typeof output === "string" ? output : JSON.stringify(output) }] },
           finishReason: "STOP",
           ...(plan.grounding !== undefined ? { groundingMetadata: plan.grounding } : {}),
         },
@@ -197,7 +204,7 @@ describe("1回目", () => {
 
   it("Google マップを使った1往復目の送り直しは、出典なしで返さず 409 conflict", async () => {
     const name = SHOP_NAMES.get(NAMED_SHOP)!;
-    stubApis({ gemini: () => ({ grounding: { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=1", title: name } }] } }) });
+    stubApis({ maps: () => ({ grounding: { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=1", title: name, placeId: NAMED_PLACE } }] } }) });
     const requestId = newRequestId();
     const first = await runRouteAction(askRoute.action, askFirst(`${name}って開いてる？`, requestId), MARKED_USER);
     expect((first.json as { sources: unknown[] }).sources.length).toBeGreaterThan(0);
@@ -265,8 +272,7 @@ describe("2・3回目", () => {
   it("Google マップを使った往復の送り直しは、出典なしで返さず 409 conflict（出典は保存しないため）", async () => {
     const name = SHOP_NAMES.get(NAMED_SHOP)!;
     stubApis({
-      gemini: (index) =>
-        index === 1 ? { grounding: { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=1", title: name } }] } } : {},
+      maps: () => ({ grounding: { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=1", title: name, placeId: NAMED_PLACE } }] } }),
     });
     const id = await started();
     const second = await runRouteAction(askRoute.action, askNext(id, 2, `${name}って開いてる？`), MARKED_USER);
@@ -334,75 +340,85 @@ describe("2・3回目", () => {
   });
 });
 
+// 2026-12-27: Gemini は道具と JSON の形を一緒に受けない（400）ので、JSON の答えと Google マップだけの文章を同時に呼ぶ
 describe("Google マップ（US3）", () => {
-  it("質問に載せている店の店名があれば道具を付け、出典を返す。出典は D1 に保存しない", async () => {
-    const name = SHOP_NAMES.get(NAMED_SHOP)!;
-    stubApis({
-      gemini: () => ({
-        output: { reply: "夜まで開いてるみたいだヨ", picks: [{ id: NAMED_SHOP, reason: "ここ" }] },
-        grounding: { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=123", title: name } }, { maps: { uri: "http://insecure", title: "x" } }] },
-      }),
-    });
+  const name = SHOP_NAMES.get(NAMED_SHOP)!;
+  const GROUNDING = { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=123", title: name, placeId: NAMED_PLACE } }, { maps: { uri: "http://insecure", title: "x", placeId: NAMED_PLACE } }] };
+  const base = { output: { reply: "サイトだけの答えだヨ", picks: [{ id: NAMED_SHOP, reason: "ここ" }] } };
+  const idOf = (outcome: { json: unknown }) => (outcome.json as { consultationId: number }).consultationId;
+
+  it("質問に載せている店の店名があれば、Google マップだけの文章も呼び、その文章と出典・JSON のカードを返す。出典は D1 に保存しない", async () => {
+    stubApis({ gemini: () => base, maps: () => ({ output: "夜 **23時** まで開いてるみたいだヨ", grounding: GROUNDING }) });
     const outcome = await runRouteAction(askRoute.action, askFirst(`${name}は何時まで？`), MARKED_USER);
     expect(outcome.response.status).toBe(200);
-    expect(JSON.parse(geminiCalls[0]!.body)).toMatchObject({ tools: [{ googleMaps: {} }] });
-    expect(JSON.parse(geminiCalls[0]!.body)).not.toHaveProperty("toolConfig");
-    const body = outcome.json as { sources: unknown; consultationId: number };
-    expect(body.sources).toEqual([{ uri: "https://maps.google.com/?cid=123", title: name }]);
-    expect(await consultation(body.consultationId)).toMatchObject({ maps_calls: 1, gemini_calls: 1 });
-    expect((await freeTurns(body.consultationId))[0]).toMatchObject({ maps_used: 1 });
+    expect(outcome.json).toMatchObject({
+      reply: "夜 23時 まで開いてるみたいだヨ",
+      izakayas: [{ id: NAMED_SHOP, reason: "ここ" }],
+      sources: [{ uri: "https://maps.google.com/?cid=123", title: name }],
+    });
+    expect(geminiCalls).toHaveLength(1);
+    expect(mapsCalls).toHaveLength(1);
+    const sent = JSON.parse(mapsCalls[0]!.body) as { generationConfig: object; contents: { parts: { text: string }[] }[] };
+    expect(sent.generationConfig).not.toHaveProperty("responseFormat");
+    expect(sent).not.toHaveProperty("toolConfig");
+    // 調べるのは聞かれた店だけ
+    expect([...sent.contents[0]!.parts[0]!.text.matchAll(/番号 (\d+)｜/g)].map((m) => Number(m[1]))).toEqual([NAMED_SHOP]);
+    expect(await consultation(idOf(outcome))).toMatchObject({ maps_calls: 1, gemini_calls: 2, input_tokens: 10000, output_tokens: 800 });
+    expect((await freeTurns(idOf(outcome)))[0]).toMatchObject({ reply: "夜 23時 まで開いてるみたいだヨ", maps_used: 1 });
     const dump = JSON.stringify((await env.DB.prepare(`SELECT * FROM oji_free_turns`).all()).results);
     expect(dump).not.toContain("maps.google.com");
-    expect(expectOneOjiLine(outcome)).toMatchObject({ maps: true, sources: 1, fallback: false });
+    expect(expectOneOjiLine(outcome)).toMatchObject({ geminiStatus: 200, maps: true, mapsStatus: 200, sources: 1, fallback: false });
+    expectNoUserValuesSent([...geminiCalls, ...mapsCalls]);
+    // 店の place_id は突き合わせだけに使い、Gemini に送らない
+    for (const call of [...geminiCalls, ...mapsCalls]) expect(call.body).not.toContain("synthetic-place-");
   });
 
-  it("店選びの質問には道具を付けない", async () => {
+  // 2026-12-27 の staging で、同じ名前の別の店の定休日を出典つきで答えた
+  it("出典が聞かれた店と違う店（同じ名前の別の店）なら、その文章を使わず、サイトだけの答えを返す", async () => {
+    const other = { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=999", title: name, placeId: "other-place" } }] };
+    stubApis({ gemini: () => base, maps: () => ({ output: "水曜日が休みだヨ", grounding: other }) });
+    const outcome = await runRouteAction(askRoute.action, askFirst(`${name}の定休日は？`), MARKED_USER);
+    expect(outcome.json).toMatchObject({ reply: "サイトだけの答えだヨ", sources: [] });
+    expect((await freeTurns(idOf(outcome)))[0]).toMatchObject({ maps_used: 0 });
+    expect(expectOneOjiLine(outcome)).toMatchObject({ maps: true, mapsStatus: 200, sources: 0, fallback: false, otherPlace: true });
+  });
+
+  it("店選びの質問では Google マップを呼ばない", async () => {
     stubApis();
-    await runRouteAction(askRoute.action, askFirst("安くて静かな店"), MARKED_USER);
-    expect(JSON.parse(geminiCalls[0]!.body)).not.toHaveProperty("tools");
+    const outcome = await runRouteAction(askRoute.action, askFirst("安くて静かな店"), MARKED_USER);
+    expect(mapsCalls).toHaveLength(0);
+    expect(expectOneOjiLine(outcome)).not.toHaveProperty("mapsStatus");
   });
 
-  it("前の店を指す言葉と前の往復の店があれば道具を付ける", async () => {
+  it("前の店を指す言葉と前の往復の店があれば、その店を調べる", async () => {
     stubApis();
     const first = await runRouteAction(askRoute.action, askFirst("安くて静かな店"), MARKED_USER);
-    const id = (first.json as { consultationId: number }).consultationId;
-    await runRouteAction(askRoute.action, askNext(id, 2, "そこは何時まで？"), MARKED_USER);
-    expect(JSON.parse(geminiCalls[1]!.body)).toMatchObject({ tools: [{ googleMaps: {} }] });
+    await runRouteAction(askRoute.action, askNext(idOf(first), 2, "そこは何時まで？"), MARKED_USER);
+    expect(mapsCalls).toHaveLength(1);
+    const picked = (first.json as { izakayas: { id: number }[] }).izakayas.map((shop) => shop.id);
+    expect([...mapsCalls[0]!.body.matchAll(/番号 (\d+)｜/g)].map((m) => Number(m[1]))).toEqual(picked);
   });
 
-  it("道具つきが 400 で断られたら、道具を外して1回だけ呼び直す（ログの fallback）", async () => {
-    const name = SHOP_NAMES.get(NAMED_SHOP)!;
-    stubApis({ gemini: (index) => (index === 0 ? { status: 400 } : {}) });
+  it.each([
+    ["断られた（400）", { status: 400 }, 400, true],
+    ["時間切れ", { throwTimeout: true }, undefined, true],
+    ["リンクを含む文章", { output: "http://example.com を見てネ", grounding: GROUNDING }, 200, true],
+    ["出典が0件（規約の出典を出せないので使わない）", { output: "23時までだヨ" }, 200, false],
+  ])("Google マップの文章が使えないとき（%s）は、サイトだけの答えを出典なしで返す", async (_label, plan, mapsStatus, fallback) => {
+    stubApis({ gemini: () => base, maps: () => plan });
     const outcome = await runRouteAction(askRoute.action, askFirst(`${name}って開いてる？`), MARKED_USER);
     expect(outcome.response.status).toBe(200);
-    expect(geminiCalls).toHaveLength(2);
-    expect(JSON.parse(geminiCalls[1]!.body)).not.toHaveProperty("tools");
-    expect((outcome.json as { sources: unknown }).sources).toEqual([]);
-    expect(expectOneOjiLine(outcome)).toMatchObject({ maps: true, fallback: true });
-    const id = (outcome.json as { consultationId: number }).consultationId;
-    expect(await consultation(id)).toMatchObject({ gemini_calls: 2, maps_calls: 1 });
+    expect(outcome.json).toMatchObject({ reply: "サイトだけの答えだヨ", sources: [] });
+    expect((await freeTurns(idOf(outcome)))[0]).toMatchObject({ maps_used: 0 });
+    const log = expectOneOjiLine(outcome);
+    expect(log).toMatchObject({ geminiStatus: 200, maps: true, sources: 0, fallback });
+    expect(log.mapsStatus).toBe(mapsStatus);
   });
 
-  it("道具つきの答えが読めない（禁止の文字を含む）ときも、道具を外して1回だけ呼び直す", async () => {
-    const name = SHOP_NAMES.get(NAMED_SHOP)!;
-    stubApis({ gemini: (index) => (index === 0 ? { output: { reply: "詳しくは http://example.com を見てネ", picks: [] } } : {}) });
-    const outcome = await runRouteAction(askRoute.action, askFirst(`${name}って開いてる？`), MARKED_USER);
-    expect(outcome.response.status).toBe(200);
-    expect(geminiCalls).toHaveLength(2);
-    expect(JSON.parse(geminiCalls[1]!.body)).not.toHaveProperty("tools");
-    expect(expectOneOjiLine(outcome)).toMatchObject({ fallback: true });
-  });
-
-  it("経過が 5 秒を超えていたら呼び直さない", async () => {
-    const name = SHOP_NAMES.get(NAMED_SHOP)!;
-    stubApis({
-      gemini: () => {
-        vi.setSystemTime(new Date(Date.now() + 6000));
-        return { status: 400 };
-      },
-    });
+  it("JSON の答えが失敗したら、Google マップの文章があっても失敗の知らせ。使った回数は両方足す", async () => {
+    stubApis({ gemini: () => ({ status: 500 }), maps: () => ({ grounding: GROUNDING }) });
     const outcome = await runRouteAction(askRoute.action, askFirst(`${name}って開いてる？`), MARKED_USER);
     expect(outcome.response.status).toBe(502);
-    expect(geminiCalls).toHaveLength(1);
+    expect((await env.DB.prepare(`SELECT status, gemini_calls, maps_calls FROM oji_consultations`).first<Row>())!).toEqual({ status: "failed", gemini_calls: 2, maps_calls: 1 });
   });
 });

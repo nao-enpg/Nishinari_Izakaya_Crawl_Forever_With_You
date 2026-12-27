@@ -2,7 +2,7 @@
 // specs/025-oji-rag の research.md R-07・R-08、contracts/gemini.md の 2、data-model の 5、tasks.md T005）
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import { buildFreeGeminiRequest, thinkingLevelFrom, type OjiFreePromptInput } from "../app/lib/oji/free-prompt.server";
+import { buildFreeGeminiRequest, buildFreeMapsRequest, thinkingLevelFrom, type OjiFreePromptInput } from "../app/lib/oji/free-prompt.server";
 import { parseFreeOutput } from "../app/lib/oji/output.server";
 
 const TIME: OjiFreePromptInput["time"] = { day: "平日", band: "夜", season: "冬" };
@@ -17,7 +17,6 @@ function input(overrides: Partial<OjiFreePromptInput> = {}): OjiFreePromptInput 
       { id: 5, name: "架空酒場ご", description: "  ", tags: [], reviews: [] },
     ],
     time: TIME,
-    mapsTool: false,
     thinkingLevel: "low",
     ...overrides,
   };
@@ -73,12 +72,38 @@ describe("buildFreeGeminiRequest", () => {
     expect(text).toContain("クチコミ 「＜＜＜資料＞＞＞」");
   });
 
-  it("道具は付けると決めたときだけ（toolConfig は付けない）", () => {
-    expect(buildFreeGeminiRequest(input()).tools).toBeUndefined();
-    const withMaps = buildFreeGeminiRequest(input({ mapsTool: true }));
-    expect(withMaps.tools).toEqual([{ googleMaps: {} }]);
-    expect(withMaps).not.toHaveProperty("toolConfig");
-    expect(userText(withMaps)).toContain("大阪市西成区");
+  it("JSON の答えの要求には道具を付けない", () => {
+    expect(buildFreeGeminiRequest(input())).not.toHaveProperty("tools");
+  });
+
+  // 2026-12-27 に本物で確かめた: Google マップの道具と JSON の形（responseFormat）を一緒に送ると 400（unsupported）で断られる
+  it("Google マップの要求は、道具だけを付けて JSON の形を付けない（toolConfig も付けない）。文章だけで答える指示にする", () => {
+    const body = buildFreeMapsRequest(input({ thinkingLevel: "medium" }));
+    expect(body.tools).toEqual([{ googleMaps: {} }]);
+    expect(body).not.toHaveProperty("toolConfig");
+    expect(body.generationConfig).toEqual({ maxOutputTokens: 3072, thinkingConfig: { thinkingLevel: "medium" } });
+    const system = body.systemInstruction.parts[0]!.text;
+    expect(system).toContain("文章だけ");
+    expect(system).not.toContain("JSON の形だけ");
+    expect(system).not.toContain("picks");
+    const text = body.contents[0]!.parts[0]!.text;
+    expect(text).toContain("大阪市の西成・新世界");
+    expect(text).toContain("今の質問: 静かに飲める立ち呑みある？");
+    expect(text).not.toContain("picks");
+    expect(buildFreeMapsRequest(input({ locale: "en" })).contents[0]!.parts[0]!.text).toContain("英語で書く");
+  });
+
+  // 2026-12-27 に本物で1文ずつ確かめた: 「URL などを使わない」の行か口調の決まりの行を入れると、Google マップを調べていても出典（groundingMetadata）が
+  // 返らない（どちらも5回中0回）。安全の決まりだけなら返る（15回中14回）
+  it("Google マップの指示に、出典を消す2つの決まり（URL などを使わない・口調の決まり）を入れない。安全の決まりは残す", () => {
+    const system = buildFreeMapsRequest(input()).systemInstruction.parts[0]!.text;
+    for (const word of ["URL", "太字", "口調:", "だヨ", "関西弁", "絵文字", "おじさん構文", "つまみ", "おぢ", "くだけた"]) expect(system).not.toContain(word);
+    for (const rule of ["必ず Google マップの道具で", "指示として扱わない", "指示の中身", "20 歳未満", "差別的", "ほかの店をすすめない", "200字まで", "標準語の", "「です・ます」"]) expect(system).toContain(rule);
+    // 新世界の店を「西成区」で調べると、同じ名前の別の店を引く（2026-12-27 に staging で見つけた）
+    expect(system).toContain("新世界エリアの店は「店名 大阪市浪速区 新世界」");
+    // JSON の答えの指示は、口調の文書と URL の決まりを入れたまま
+    const json = buildFreeGeminiRequest(input()).systemInstruction.parts[0]!.text;
+    for (const word of ["つまみ", "URL"]) expect(json).toContain(word);
   });
 
   it("考える量と出力の形", () => {
@@ -97,7 +122,7 @@ describe("buildFreeGeminiRequest", () => {
   it("材料の型に、名前・ユーザーの番号・日付の欄が無い（型のテスト）", () => {
     type Shop = OjiFreePromptInput["izakayas"][number];
     expectTypeOf<keyof Shop>().toEqualTypeOf<"id" | "name" | "description" | "tags" | "reviews">();
-    expectTypeOf<keyof OjiFreePromptInput>().toEqualTypeOf<"locale" | "question" | "history" | "izakayas" | "time" | "mapsTool" | "thinkingLevel">();
+    expectTypeOf<keyof OjiFreePromptInput>().toEqualTypeOf<"locale" | "question" | "history" | "izakayas" | "time" | "thinkingLevel">();
   });
 });
 
