@@ -86,8 +86,8 @@ describe("callFreeGemini", () => {
 });
 
 describe("callFreeMaps（Google マップだけの文章）", () => {
-  const GROUNDING = { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=1", title: "架空酒場いち" } }] };
-  const call = (apiKey: string | undefined = FAKE_KEY) => callFreeMaps(INPUT, { model: MODEL, apiKey }, 8000);
+  const GROUNDING = { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=1", title: "架空酒場いち", placeId: "places/p1" } }] };
+  const call = (apiKey: string | undefined = FAKE_KEY) => callFreeMaps(INPUT, { model: MODEL, apiKey }, 8000, ["p1", "p2"]);
 
   it("道具だけを付けて呼び、文章（太字の印は外す）と出典とトークンを返す", async () => {
     stubFetch(() => Response.json(geminiBody("夜は **23:00** までだヨ\n\n\n\nまた来てネ", GROUNDING)));
@@ -96,6 +96,7 @@ describe("callFreeMaps（Google マップだけの文章）", () => {
       status: 200,
       reply: "夜は 23:00 までだヨ\n\nまた来てネ",
       sources: [{ uri: "https://maps.google.com/?cid=1", title: "架空酒場いち" }],
+      otherPlace: false,
       usage: { inputTokens: 5000, outputTokens: 400 },
     });
     expect(bodies[0]).toMatchObject({ tools: [{ googleMaps: {} }] });
@@ -104,7 +105,22 @@ describe("callFreeMaps（Google マップだけの文章）", () => {
 
   it("出典が無ければ sources は空（使うかは呼ぶ側が決める）", async () => {
     stubFetch(() => Response.json(geminiBody("分からないヨ")));
-    expect(await call()).toMatchObject({ ok: true, sources: [] });
+    expect(await call()).toMatchObject({ ok: true, sources: [], otherPlace: false });
+  });
+
+  it.each([
+    ["別の店", [{ maps: { uri: "https://a", title: "A", placeId: "places/other" } }]],
+    ["聞かれた店と別の店が混ざる", [{ maps: { uri: "https://a", title: "A", placeId: "places/p1" } }, { maps: { uri: "https://b", title: "B", placeId: "places/other" } }]],
+    ["店の番号が無い", [{ maps: { uri: "https://a", title: "A" } }]],
+    ["https でない出典が別の店", [{ maps: { uri: "https://a", title: "A", placeId: "places/p1" } }, { maps: { uri: "http://b", title: "B", placeId: "places/other" } }]],
+  ])("出典が聞かれた店だけでなければ（%s）、出典を返さない（使わせない）", async (_label, groundingChunks) => {
+    stubFetch(() => Response.json(geminiBody("水曜日が休みだヨ", { groundingChunks })));
+    expect(await call()).toMatchObject({ ok: true, sources: [], otherPlace: true });
+  });
+
+  it("聞かれた2店の出典なら、どちらも返す", async () => {
+    stubFetch(() => Response.json(geminiBody("どちらも月曜日が休みだヨ", { groundingChunks: ["p1", "p2"].map((p) => ({ maps: { uri: `https://${p}`, title: p, placeId: `places/${p}` } })) })));
+    expect(await call()).toMatchObject({ ok: true, otherPlace: false, sources: [{ uri: "https://p1" }, { uri: "https://p2" }] });
   });
 
   it("リンクを含む・長すぎる・空の文章、400、キーなしは失敗", async () => {
@@ -115,7 +131,7 @@ describe("callFreeMaps（Google マップだけの文章）", () => {
     }
     stubFetch(() => new Response("bad", { status: 400 }));
     expect(await call()).toMatchObject({ ok: false, reason: "failed", status: 400 });
-    expect(await callFreeMaps(INPUT, { model: MODEL, apiKey: undefined }, 8000)).toMatchObject({ ok: false, reason: "resting", status: null });
+    expect(await callFreeMaps(INPUT, { model: MODEL, apiKey: undefined }, 8000, ["p1"])).toMatchObject({ ok: false, reason: "resting", status: null });
   });
 });
 

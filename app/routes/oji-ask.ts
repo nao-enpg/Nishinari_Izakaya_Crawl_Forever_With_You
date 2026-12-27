@@ -92,6 +92,7 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
   let mapsUsed = false;
   let mapsStatus: number | null = null;
   let fallback = false;
+  let otherPlace = false;
   let sourceCount = 0;
   const respond = (body: AskResponseBody, status: number, result?: OjiLogResult) => {
     if (result !== undefined) {
@@ -107,6 +108,7 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
           ...(mapsStatus !== null ? { mapsStatus } : {}),
           sources: sourceCount,
           fallback,
+          otherPlace,
         }),
       );
     }
@@ -297,7 +299,14 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
     // Gemini は Google マップの道具と JSON の形を一緒に受けないので、2つに分けて同時に呼ぶ（どちらも投げない）
     const [gemini, maps] = await Promise.all([
       callFreeGemini(promptInput, config, budget),
-      mapsUsed ? callFreeMaps({ ...promptInput, izakayas: mapsShops }, config, budget) : null,
+      mapsUsed
+        ? callFreeMaps(
+            { ...promptInput, izakayas: mapsShops },
+            config,
+            budget,
+            mapsShops.flatMap((shop) => shopById.get(shop.id)?.placeId ?? []),
+          )
+        : null,
     ]);
     addCall(gemini, false);
     geminiStatus = gemini.status;
@@ -305,12 +314,13 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
       addCall(maps, true);
       mapsStatus = maps.status;
       fallback = !maps.ok;
+      otherPlace = maps.ok && maps.otherPlace;
     }
     if (!gemini.ok) return await fail(gemini.reason);
 
     const names = new Map(izakayas.map((shop) => [shop.id, shop.name] as const));
     const picks = gemini.output.picks.map((pick) => ({ id: pick.id, name: names.get(pick.id) ?? "", reason: clip(pick.reason, REASON_MAX) }));
-    // 出典の無い文章は使わない（Google マップの情報は、出典と一緒に出す決まり。FR-019）。文章は混ぜずに、どちらか片方をそのまま出す
+    // 出典の無い文章と、聞かれた店と違う店の出典の文章は使わない（Google マップの情報は、出典と一緒に出す決まり。FR-019）。文章は混ぜずに、どちらか片方をそのまま出す
     const grounded = maps !== null && maps.ok && maps.sources.length > 0 ? maps : null;
     const reply = grounded?.reply ?? gemini.output.reply;
     const sourcesOut = (grounded?.sources ?? []).map((source) => ({ uri: source.uri, title: clip(source.title, SOURCE_TITLE_MAX) }));

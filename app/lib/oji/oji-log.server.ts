@@ -46,6 +46,8 @@ export type OjiLogInput = {
   fallback?: boolean;
   /** ask だけ: Google マップの呼び出しの応答の状態の番号（応答が無ければ無し。2026-12-27） */
   mapsStatus?: number;
+  /** ask だけ: Google マップの出典が、聞かれた店と違う店だったので使わなかったか（そのときだけ書く。2026-12-27） */
+  otherPlace?: boolean;
   /** 3問の後のおすすめ（answer）だけ: 答えのうち、どの店にも合わなかった問の数（2026-12-27） */
   missed?: number;
 };
@@ -62,6 +64,7 @@ export type OjiLog = {
   sources?: number;
   fallback?: boolean;
   mapsStatus?: number;
+  otherPlace?: boolean;
   missed?: number;
 };
 
@@ -92,6 +95,7 @@ export function ojiLogLine(input: OjiLogInput): string {
     log.sources = count(input.sources);
     log.fallback = input.fallback === true;
     if (typeof input.mapsStatus === "number" && Number.isInteger(input.mapsStatus)) log.mapsStatus = input.mapsStatus;
+    if (input.otherPlace === true) log.otherPlace = true;
   }
   if (log.step === "answer" && input.missed !== undefined) log.missed = count(input.missed);
   return JSON.stringify(log);

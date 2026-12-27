@@ -173,8 +173,8 @@ export async function callFreeGemini(input: OjiFreePromptInput, _config: GeminiC
 }
 
 /** E2E の決まった Google マップの文章を返す（外に通信しない） */
-export async function callFreeMaps(input: OjiFreePromptInput, _config: GeminiConfig, _timeoutMs: number): Promise<FreeMapsCallResult> {
+export async function callFreeMaps(input: OjiFreePromptInput, _config: GeminiConfig, _timeoutMs: number, _placeIds: readonly string[]): Promise<FreeMapsCallResult> {
   const first = input.izakayas[0];
   const sources = first === undefined ? [] : [{ uri: `https://maps.google.com/?cid=${first.id}`, title: first.name }];
-  return { ok: true, status: 200, reply: FREE_TEXT[input.locale === "en" ? "en" : "ja"].maps, sources, usage: STUB_USAGE };
+  return { ok: true, status: 200, reply: FREE_TEXT[input.locale === "en" ? "en" : "ja"].maps, sources, otherPlace: false, usage: STUB_USAGE };
 }

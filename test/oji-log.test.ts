@@ -182,5 +182,9 @@ describe("Google マップの呼び出しの状態の番号（mapsStatus。2026-
     expect(JSON.parse(ojiLogLine({ ...base, step: "ask", maps: true, mapsStatus: 400 })).mapsStatus).toBe(400);
     expect(JSON.parse(ojiLogLine({ ...base, step: "ask", maps: true }))).not.toHaveProperty("mapsStatus");
     expect(JSON.parse(ojiLogLine({ ...base, step: "answer", mapsStatus: 400 }))).not.toHaveProperty("mapsStatus");
+    // 出典が別の店だったとき（otherPlace）だけ書く
+    expect(JSON.parse(ojiLogLine({ ...base, step: "ask", maps: true, otherPlace: true })).otherPlace).toBe(true);
+    expect(JSON.parse(ojiLogLine({ ...base, step: "ask", maps: true, otherPlace: false }))).not.toHaveProperty("otherPlace");
+    expect(JSON.parse(ojiLogLine({ ...base, step: "answer", otherPlace: true }))).not.toHaveProperty("otherPlace");
   });
 });
