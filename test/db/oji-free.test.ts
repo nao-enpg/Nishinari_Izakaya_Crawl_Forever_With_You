@@ -239,9 +239,10 @@ describe("文を消す", () => {
   it("1つの相談で Gemini を呼んだ回数が上限に達したら、2・3回目を取れない（わざと失敗させて呼び続けられない）", async () => {
     const id = await startFree();
     await record(id, 1);
-    await env.DB.prepare(`UPDATE oji_consultations SET gemini_calls = ?2 WHERE id = ?1`).bind(id, OJI_FREE_GEMINI_CALLS_MAX).run();
-    expect(await claimFreeTurn(env.DB, { consultationId: id, userId: USER, turn: 2, now: LATER })).toBe(false);
+    // 1往復で多くて2回呼ぶので、上限 − 1 回まで呼んでいたら取れない（取ると上限を超えうる）
     await env.DB.prepare(`UPDATE oji_consultations SET gemini_calls = ?2 WHERE id = ?1`).bind(id, OJI_FREE_GEMINI_CALLS_MAX - 1).run();
+    expect(await claimFreeTurn(env.DB, { consultationId: id, userId: USER, turn: 2, now: LATER })).toBe(false);
+    await env.DB.prepare(`UPDATE oji_consultations SET gemini_calls = ?2 WHERE id = ?1`).bind(id, OJI_FREE_GEMINI_CALLS_MAX - 2).run();
     expect(await claimFreeTurn(env.DB, { consultationId: id, userId: USER, turn: 2, now: LATER })).toBe(true);
   });
 

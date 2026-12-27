@@ -114,12 +114,13 @@ export async function readFreeConsultation(db: Db, args: { consultationId: numbe
  */
 export async function claimFreeTurn(db: Db, args: { consultationId: number; userId: number; turn: 2 | 3; now: Date }): Promise<boolean> {
   // updated_at は答えを書いたときだけ進める（1時間は最後に答えた往復から数える。失敗した試みで延ばさない）。
-  // 1つの相談で Gemini を呼べる回数に上限を置く（2・3回目の失敗は回数に数えないので、わざと失敗させて呼び続けられないように）
+  // 1つの相談で Gemini を呼べる回数に上限を置く（2・3回目の失敗は回数に数えないので、わざと失敗させて呼び続けられないように）。
+  // 1往復で多くて2回（道具なしの呼び直し）呼ぶので、上限から2を引いた数までに取れる往復を限る（上限を超えない）
   const result = await db
     .prepare(
       `UPDATE oji_consultations SET free_turn = ?3 ` +
         `WHERE id = ?1 AND user_id = ?2 AND kind = 'free' AND status = 'in_progress' AND free_turn = ?3 - 1 AND texts_cleared_at IS NULL ` +
-        `AND gemini_calls < ?4`,
+        `AND gemini_calls <= ?4 - 2`,
     )
     .bind(args.consultationId, args.userId, args.turn, OJI_FREE_GEMINI_CALLS_MAX)
     .run();
@@ -283,29 +284,36 @@ export async function readReviewBodies(db: Pick<D1Database, "prepare">, reviewId
   return new Map(rows.map((row) => [row.id, row.body] as const));
 }
 
-/** 二重送信の応答のために、1往復目の答えとすすめた店（店名つき）を読む。無ければ null */
-export async function readFirstTurnAnswer(db: Db, args: { consultationId: number; userId: number }): Promise<{
+/**
+ * 送り直し（通信が切れた後に同じ往復をもう一度送った）の応答のために、記録済みの往復の質問・答え・Google マップを使ったか・すすめた店（店名つき）を読む。
+ * 文が消えている・その往復が無いときは null（独立レビューと PR #128 のレビューの指摘）
+ */
+export async function readTurnAnswer(db: Db, args: { consultationId: number; userId: number; turn: 1 | 2 | 3 }): Promise<{
+  question: string;
   reply: string;
+  mapsUsed: boolean;
   picks: { id: number; name: string; reason: string }[];
 } | null> {
   const [turnResult, pickResult] = await db.batch([
     db
       .prepare(
-        `SELECT t.reply FROM oji_free_turns t JOIN oji_consultations c ON c.id = t.consultation_id ` +
-          `WHERE c.id = ?1 AND c.user_id = ?2 AND t.turn_no = 1 AND c.texts_cleared_at IS NULL AND t.reply IS NOT NULL`,
+        `SELECT t.question, t.reply, t.maps_used FROM oji_free_turns t JOIN oji_consultations c ON c.id = t.consultation_id ` +
+          `WHERE c.id = ?1 AND c.user_id = ?2 AND t.turn_no = ?3 AND c.texts_cleared_at IS NULL AND t.question IS NOT NULL AND t.reply IS NOT NULL`,
       )
-      .bind(args.consultationId, args.userId),
+      .bind(args.consultationId, args.userId, args.turn),
     db
       .prepare(
         `SELECT r.izakaya_id, i.name, r.reason FROM oji_recommendations r JOIN oji_consultations c ON c.id = r.consultation_id ` +
-          `JOIN izakayas i ON i.id = r.izakaya_id WHERE c.id = ?1 AND c.user_id = ?2 AND r.round = 1 ORDER BY r.position`,
+          `JOIN izakayas i ON i.id = r.izakaya_id WHERE c.id = ?1 AND c.user_id = ?2 AND r.round = ?3 ORDER BY r.position`,
       )
-      .bind(args.consultationId, args.userId),
+      .bind(args.consultationId, args.userId, args.turn),
   ]);
-  const turn = (turnResult?.results as { reply: string }[] | undefined)?.[0];
+  const turn = (turnResult?.results as { question: string; reply: string; maps_used: number }[] | undefined)?.[0];
   if (turn === undefined) return null;
   return {
+    question: turn.question,
     reply: turn.reply,
+    mapsUsed: turn.maps_used === 1,
     picks: ((pickResult?.results ?? []) as { izakaya_id: number; name: string; reason: string }[]).map((row) => ({
       id: row.izakaya_id,
       name: row.name,

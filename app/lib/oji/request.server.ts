@@ -3,7 +3,7 @@
 // - 決めた項目だけを受ける（zod の strict。ほかの項目があれば断る）。ユーザーの値（番号・メールなど）は本文で受けない（FR-017b）
 // - どの誤り（大きすぎる・JSON でない・形が違う）も invalid。投げない
 // - F11（specs/011-oji-variety の contracts/http.md の 3・4）: きまぐれ（POST /oji/pick）とほかの店も（POST /oji/others）の本文を足した
-// - F25（specs/025-oji-rag の contracts/http.md の 2、research.md R-03）: 自由に聞く（POST /oji/ask）の本文を足した。上限は 4,096 バイト
+// - F25（specs/025-oji-rag の contracts/http.md の 2、research.md R-03）: 自由に聞く（POST /oji/ask）の本文を足した。上限は 8,192 バイト（200 書記素の質問が収まる大きさ。PR #128 のレビューで 4,096 から上げた）
 //   （200 書記素の質問〈絵文字の合成を含む〉のため）。質問の文の整え方は free-question.ts（ここでは文字列であることだけを見る）
 import { z } from "zod";
 
@@ -12,7 +12,7 @@ import { readLimitedBody } from "../read-limited-body";
 /** 本文の上限（バイト） */
 export const OJI_BODY_MAX_BYTES = 1_024;
 /** 自由に聞くの本文の上限（バイト。F25） */
-export const OJI_ASK_BODY_MAX_BYTES = 4_096;
+export const OJI_ASK_BODY_MAX_BYTES = 8_192;
 
 /** 相談を始める本文（POST /oji/consultations） */
 export type OjiStartBody = { requestId: string; locale: "ja" | "en" };
@@ -114,7 +114,7 @@ export async function parseOthersBody(request: Request): Promise<OjiBodyResult<O
   return parsed.success ? { ok: true, body: { consultationId: parsed.data.consultationId, round: parsed.data.round } } : { ok: false, error: "invalid" };
 }
 
-/** 自由に聞くの本文を読む（F25。4,096 バイトまで。1回目と2・3回目の形のどちらか） */
+/** 自由に聞くの本文を読む（F25。8,192 バイトまで。1回目と2・3回目の形のどちらか） */
 export async function parseAskBody(request: Request): Promise<OjiBodyResult<OjiAskBody>> {
   const value = await readJson(request, OJI_ASK_BODY_MAX_BYTES);
   const first = askFirstSchema.safeParse(value);

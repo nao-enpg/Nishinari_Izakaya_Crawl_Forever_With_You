@@ -41,6 +41,7 @@ export function shouldUseMapsTool(input: {
 }): boolean {
   if (shopsNamedIn(input.question, input.shops).length > 0) return true;
   if (input.previousRecommendedIds.length === 0) return false;
-  const key = nameKey(input.question);
+  // 「そこそこ」（ほどほどの意味）を「そこ」と取り違えないよう、先に外す（PR #128 のレビューの指摘）
+  const key = nameKey(input.question).replaceAll(nameKey("そこそこ"), "");
   return POINTER_WORDS.some((word) => key.includes(word));
 }

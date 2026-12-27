@@ -109,14 +109,14 @@ describe("確かめ", () => {
     expect(outcome.ojiLines).toHaveLength(0);
   });
 
-  it("本文の誤り（JSON でない・ほかの名前・201 文字・空白だけ・4,096 バイト超え）は 400 invalid で Gemini を呼ばない", async () => {
+  it("本文の誤り（JSON でない・ほかの名前・201 文字・空白だけ・8,192 バイト超え）は 400 invalid で Gemini を呼ばない", async () => {
     stubApis();
     const bad = [
       jsonRequest("/oji/ask", "not json", { contentType: "text/plain" }),
       jsonRequest("/oji/ask", { requestId: newRequestId(), locale: "ja", turn: 1, question: "x", extra: 1 }),
       askFirst("あ".repeat(201)),
       askFirst("   "),
-      jsonRequest("/oji/ask", { requestId: newRequestId(), locale: "ja", turn: 1, question: "あ".repeat(1500) }),
+      jsonRequest("/oji/ask", { requestId: newRequestId(), locale: "ja", turn: 1, question: "あ".repeat(3000) }),
     ];
     for (const request of bad) {
       const outcome = await runRouteAction(askRoute.action, request, MARKED_USER);
@@ -125,6 +125,16 @@ describe("確かめ", () => {
     }
     expect(geminiCalls).toHaveLength(0);
     expect(embedCalls).toBe(0);
+  });
+});
+
+describe("本文の大きさ", () => {
+  it("200 書記素で 2,000 コード単位の質問（UTF-8 で約 6,000 バイト）は受ける（4,096 バイトでは足りない。PR #128 のレビューの指摘）", async () => {
+    stubApis();
+    const heavy = ("あ" + "\u20DD".repeat(9)).repeat(200);
+    expect(new TextEncoder().encode(JSON.stringify({ question: heavy })).length).toBeGreaterThan(4096);
+    const outcome = await runRouteAction(askRoute.action, askFirst(heavy), MARKED_USER);
+    expect(outcome.response.status).toBe(200);
   });
 });
 
@@ -185,6 +195,17 @@ describe("1回目", () => {
     expect(geminiCalls).toHaveLength(0);
   });
 
+  it("Google マップを使った1往復目の送り直しは、出典なしで返さず 409 conflict", async () => {
+    const name = SHOP_NAMES.get(NAMED_SHOP)!;
+    stubApis({ gemini: () => ({ grounding: { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=1", title: name } }] } }) });
+    const requestId = newRequestId();
+    const first = await runRouteAction(askRoute.action, askFirst(`${name}って開いてる？`, requestId), MARKED_USER);
+    expect((first.json as { sources: unknown[] }).sources.length).toBeGreaterThan(0);
+    const again = await runRouteAction(askRoute.action, askFirst(`${name}って開いてる？`, requestId), MARKED_USER);
+    expect(again.response.status).toBe(409);
+    expect(again.json).toEqual({ ok: false, error: "conflict" });
+  });
+
   it("同じ requestId の送り直しの turnsLeft は、今の残り（2往復目が進んでいれば 1）", async () => {
     stubApis();
     const requestId = newRequestId();
@@ -217,6 +238,43 @@ describe("2・3回目", () => {
     const outcome = await runRouteAction(askRoute.action, askFirst("静かな店"), MARKED_USER);
     return (outcome.json as { consultationId: number }).consultationId;
   }
+
+  it("2回目を書いた後に同じ質問で送り直すと、記録済みの答えを Gemini を呼ばずに返す（通信が切れたとき。PR #128 のレビューの指摘）", async () => {
+    stubApis();
+    const id = await started();
+    const second = await runRouteAction(askRoute.action, askNext(id, 2, "もう少し安い店"), MARKED_USER);
+    expect(second.response.status).toBe(200);
+    const calls = geminiCalls.length;
+    const again = await runRouteAction(askRoute.action, askNext(id, 2, "もう少し安い店"), MARKED_USER);
+    expect(again.response.status).toBe(200);
+    const a = second.json as Record<string, unknown>;
+    expect(again.json).toMatchObject({ consultationId: id, turn: 2, reply: a.reply, izakayas: a.izakayas, sources: [], turnsLeft: 1 });
+    expect(geminiCalls).toHaveLength(calls);
+    expect((await consultation(id)).free_turn).toBe(2);
+  });
+
+  it("2回目の送り直しでも、質問が違えば 409 conflict", async () => {
+    stubApis();
+    const id = await started();
+    await runRouteAction(askRoute.action, askNext(id, 2, "もう少し安い店"), MARKED_USER);
+    const other = await runRouteAction(askRoute.action, askNext(id, 2, "別の質問"), MARKED_USER);
+    expect(other.response.status).toBe(409);
+    expect(other.json).toEqual({ ok: false, error: "conflict" });
+  });
+
+  it("Google マップを使った往復の送り直しは、出典なしで返さず 409 conflict（出典は保存しないため）", async () => {
+    const name = SHOP_NAMES.get(NAMED_SHOP)!;
+    stubApis({
+      gemini: (index) =>
+        index === 1 ? { grounding: { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=1", title: name } }] } } : {},
+    });
+    const id = await started();
+    const second = await runRouteAction(askRoute.action, askNext(id, 2, `${name}って開いてる？`), MARKED_USER);
+    expect((second.json as { sources: unknown[] }).sources.length).toBeGreaterThan(0);
+    const again = await runRouteAction(askRoute.action, askNext(id, 2, `${name}って開いてる？`), MARKED_USER);
+    expect(again.response.status).toBe(409);
+    expect(again.json).toEqual({ ok: false, error: "conflict" });
+  });
 
   it("3往復で答え、3往復目で finished にして文を消す。4回目は 409 conflict", async () => {
     stubApis();

@@ -25,7 +25,7 @@ import {
   claimFreeTurn,
   clearExpiredConsultation,
   failFreeConsultation,
-  readFirstTurnAnswer,
+  readTurnAnswer,
   readFreeConsultation,
   readFreeSources,
   readReviewBodies,
@@ -145,6 +145,31 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
     return respond({ ok: false, error: reason }, FAILURE_STATUS[reason], reason);
   };
 
+  /**
+   * 記録済みの往復を返す（送り直しの応答。PR #128 のレビューの指摘）。同じ質問で、文が残り、Google マップを使っていない往復だけ
+   * （Google マップの出典は保存しないので、使った往復は出典なしで返さずに null → 409 conflict）
+   */
+  const replay = async (id: number, turn: 1 | 2 | 3, asked: string, freeTurn: number, plans: { id: number; name: string | null }[]) => {
+    const saved = await readTurnAnswer(env.DB, { consultationId: id, userId: user.id, turn });
+    if (saved === null || saved.mapsUsed || saved.question !== asked) return null;
+    return respond(
+      {
+        ok: true,
+        kind: "free_answer",
+        consultationId: id,
+        turn,
+        reply: saved.reply,
+        izakayas: saved.picks,
+        plans,
+        sources: [],
+        // 次の往復が先に進んでいても、今の残りを返す
+        turnsLeft: Math.max(0, OJI_FREE_TURN_MAX - freeTurn),
+      },
+      200,
+      "ok",
+    );
+  };
+
   try {
     let locale: "ja" | "en";
     let history: { question: string; reply: string }[] = [];
@@ -168,28 +193,12 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
         return respond({ ok: false, error: "limited", scope: started.scope, retryAt: nextDayStartJst(now).toISOString() }, 429, "limited");
       }
       if (started.kind === "existing") {
-        // 二重送信: 1往復目が記録済みで文が消えていなければ、その答えを返す（Gemini を呼ばない。出典は空）
+        // 二重送信: 1往復目が記録済みで文が消えていなければ、その答えを返す（Gemini を呼ばない）
         const read = await readFreeConsultation(env.DB, { consultationId: started.consultationId, userId: user.id });
         if (read === null || read.kind !== "free") return respond({ ok: false, error: "conflict" }, 409, "conflict");
         if (read.textsCleared) return respond({ ok: false, error: "expired" }, 409, "expired");
-        const first = await readFirstTurnAnswer(env.DB, { consultationId: started.consultationId, userId: user.id });
-        if (first === null) return respond({ ok: false, error: "conflict" }, 409, "conflict");
-        return respond(
-          {
-            ok: true,
-            kind: "free_answer",
-            consultationId: started.consultationId,
-            turn: 1,
-            reply: first.reply,
-            izakayas: first.picks,
-            plans: probe.plans,
-            sources: [],
-            // 2往復目が先に進んでいても、今の残りを返す
-            turnsLeft: Math.max(0, OJI_FREE_TURN_MAX - read.freeTurn),
-          },
-          200,
-          "ok",
-        );
+        const replayed = await replay(started.consultationId, 1, question, read.freeTurn, probe.plans);
+        return replayed ?? respond({ ok: false, error: "conflict" }, 409, "conflict");
       }
       consultationId = started.consultationId;
       claimedTurn = 1;
@@ -200,6 +209,11 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
       if (now.getTime() - read.updatedAt.getTime() > OJI_FREE_EXPIRE_MS) {
         await clearExpiredConsultation(env.DB, { consultationId: body.consultationId, userId: user.id, now });
         return respond({ ok: false, error: "expired" }, 409, "expired");
+      }
+      if (read.freeTurn >= body.turn) {
+        // 送り直し（書いた後に通信が切れた）: 同じ質問で記録済みなら、その答えを返す（Gemini を呼ばない）。ほかは 409 conflict
+        const replayed = await replay(body.consultationId, body.turn, question, read.freeTurn, (await readFreeSources(env.DB, user.id)).plans);
+        return replayed ?? respond({ ok: false, error: "conflict" }, 409, "conflict");
       }
       if (read.status !== "in_progress" || read.freeTurn !== body.turn - 1) return respond({ ok: false, error: "conflict" }, 409, "conflict");
       if (!(await claimFreeTurn(env.DB, { consultationId: body.consultationId, userId: user.id, turn: body.turn, now }))) {
