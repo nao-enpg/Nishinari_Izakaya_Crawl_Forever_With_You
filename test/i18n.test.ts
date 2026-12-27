@@ -95,6 +95,8 @@ const sources = import.meta.glob<string>(["/app/**/*.{ts,tsx}", "!/app/i18n/**",
  *   キーの一覧は test/field-errors.test.ts が、返すキーと辞書のキーが一致することで確かめる（specs/007-error-notices の data-model.md の 5）
  * - oji.sheet.thinkingPhrases: 待つ間の一言の束（F11 US4）。考え中に入るたびに乱数で番号を選んで引く（t.oji.sheet.thinkingPhrases[phrase]）。
  *   日英の数と空でないことは test/oji-sheet-thinking.test.tsx が確かめる（specs/011-oji-variety の research.md R-14）
+ * - oji.free.maps_leads: Google マップで調べた往復の、おぢの一言の束（F25）。往復の番号で引く（t.oji.free.maps_leads[index]）。
+ *   日英の数と、往復ごとに出ることは test/oji-free-view.test.tsx が確かめる（specs/025-oji-rag の research.md S-01）
  * - action_notice.view_plan: 帯の行き先のリンクの文字（F14）。知らせの link.label で引く（t.action_notice[notice.link.label]）。
  *   使われることは test/action-notice-bar.test.tsx が確かめる
  * - izakayas.index.tag_categories: タグの欄の見出し（差分台帳 C-054）。見出しのキーで引く（t.izakayas.index.tag_categories[group.key]）。
@@ -105,6 +107,7 @@ const LOOKED_UP_BY_KEY = [
   /^flash\.messages\./,
   /^field_errors\./,
   /^oji\.sheet\.thinkingPhrases\./,
+  /^oji\.free\.maps_leads\./,
   /^action_notice\.view_plan$/,
   /^izakayas\.index\.tag_categories\./,
 ];
