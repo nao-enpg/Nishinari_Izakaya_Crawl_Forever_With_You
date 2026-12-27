@@ -42,8 +42,6 @@ export const OJI_EMBED_QUERY_TIMEOUT_MS = 3_000;
 export const OJI_EMBED_SYNC_TIMEOUT_MS = 20_000;
 /** サーバーが Gemini を呼んでよい時間の上限（要求を受けてから。ミリ秒。R-04） */
 export const OJI_FREE_BUDGET_MS = 13_000;
-/** 道具を外して呼び直してよい経過の上限（ミリ秒。R-04） */
-export const OJI_FREE_RETRY_WITHIN_MS = 5_000;
 /** 定期処理で1回に作るベクトルの数（R-05） */
 export const OJI_EMBED_SYNC_BATCH = 20;
 /** 取り込みで1回に作るベクトルの数（R-05） */

@@ -89,7 +89,7 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
   if (request.method.toUpperCase() !== "POST") throw new Response(null, { status: 404, headers: NO_STORE });
 
   const startedAt = Date.now();
-  const respond = (body: AnswerResponseBody, status: number, log?: { result: OjiLogResult; geminiStatus?: number | null; usage?: GeminiUsage }) => {
+  const respond = (body: AnswerResponseBody, status: number, log?: { result: OjiLogResult; geminiStatus?: number | null; usage?: GeminiUsage; missed?: number }) => {
     if (log !== undefined) {
       const usage = log.usage ?? NO_USAGE;
       console.log(
@@ -100,6 +100,7 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
           ms: Date.now() - startedAt,
           inputTokens: usage.inputTokens,
           outputTokens: usage.outputTokens,
+          ...(log.missed !== undefined ? { missed: log.missed } : {}),
         }),
       );
     }
@@ -276,7 +277,7 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
         othersLeft: OJI_OTHERS_MAX,
       },
       200,
-      { result: "ok", geminiStatus: gemini.status, usage: gemini.usage },
+      { result: "ok", geminiStatus: gemini.status, usage: gemini.usage, missed: gemini.output.missed },
     );
   } catch (error) {
     // D1 のエラーの文は値を含みうるので出さない。名前だけの1行

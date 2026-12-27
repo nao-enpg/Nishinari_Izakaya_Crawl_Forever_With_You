@@ -80,13 +80,13 @@ model OjiFreeTurn {
 | 列 | 型 | 既定 | 中身 |
 | --- | --- | --- | --- |
 | `free_turn` | INTEGER NOT NULL | 0 | 自由に聞くで取った往復の番号（R-04。3問の相談は 0 のまま） |
-| `maps_calls` | INTEGER NOT NULL | 0 | Google マップの道具を付けて呼んだ数（費用の確かめ） |
+| `maps_calls` | INTEGER NOT NULL | 0 | Google マップの文章を呼んだ数（費用の確かめ） |
 | `embed_calls` | INTEGER NOT NULL | 0 | 質問の埋め込みを呼んだ数 |
 | `embed_chars` | INTEGER NOT NULL | 0 | 質問の埋め込みに渡した文字の数（費用の確かめ。FR-023） |
 | `texts_cleared_at` | DATETIME | NULL | 自由に聞くの文を消した日時（R-02）。NULL なら消していない |
 
 - `kind` に `free` を足す（今は `normal`・`pick`）。`status` に `finished`（自由に聞くの3往復目を答えた）を足す。
-- `gemini_calls`・`input_tokens`・`output_tokens` は、道具を外して呼び直したときは両方の分を足す。
+- `gemini_calls`・`input_tokens`・`output_tokens` は、Google マップの文章も呼んだときは両方の分を足す。
 - 3問の相談の行は `free_turn = 0`・`maps_calls = 0` のまま（FR-018）。`embed_calls`・`embed_chars` も 0 のまま（3問は埋め込みを使わない）。
 
 ## 3. 状態の移り方（自由に聞く）

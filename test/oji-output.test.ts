@@ -394,3 +394,31 @@ describe("F11: きまぐれ（pick）とほかの店も（others）の店の数�
     expect(parseRecommendOutput(RECOMMEND, LISTED, { mode: "normal" })).toEqual(RECOMMEND);
   });
 });
+
+// 2026-12-27: 3問の答えのどれかを黙って落としたことに気づくための、店ごとの「合う問の番号」（matches。差分台帳 A-005）
+describe("parseRecommendOutput: 合う問の番号（matches）と拾えなかった問の数（missed）", () => {
+  const output = (matches: unknown[]) => ({ intro: "前置き", picks: matches.map((value, index) => ({ id: [3, 5, 8][index]!, matches: value, reason: "理由" })) });
+
+  it("渡した問のうち、どの店にも合わない問の数を返す。matches は picks に残さない", () => {
+    expect(parseRecommendOutput(output([[1, 3]]), LISTED, { questionNos: [1, 2, 3] })).toEqual({ intro: "前置き", picks: [{ id: 3, reason: "理由" }], missed: 1 });
+    expect(parseRecommendOutput(output([[1, 3], [1, 2]]), LISTED, { questionNos: [1, 2, 3] })?.missed).toBe(0);
+    expect(parseRecommendOutput(output([[1]]), LISTED, { questionNos: [1] })?.missed).toBe(0);
+  });
+
+  it("捨てた店（載っていない番号）の matches は数えない", () => {
+    const value = { intro: "前置き", picks: [{ id: 99, matches: [2], reason: "無い店" }, { id: 5, matches: [1, 3], reason: "ある店" }] };
+    expect(parseRecommendOutput(value, LISTED, { questionNos: [1, 2, 3] })?.missed).toBe(1);
+  });
+
+  it("matches が無い・形が違っても、おすすめは失敗にしない（合う問なしとして数える）", () => {
+    for (const bad of [undefined, "1", [1.5, "2", 9], null]) {
+      expect(parseRecommendOutput(output([bad]), LISTED, { questionNos: [1, 2] })).toMatchObject({ picks: [{ id: 3 }], missed: 2 });
+    }
+  });
+
+  it("問の番号を渡さないとき・きまぐれ・ほかの店もには missed が無い", () => {
+    expect(parseRecommendOutput(output([[1]]), LISTED)).toEqual({ intro: "前置き", picks: [{ id: 3, reason: "理由" }] });
+    const plain = { intro: "前置き", picks: [{ id: 5, reason: "理由" }] };
+    for (const mode of ["pick", "others"] as const) expect(parseRecommendOutput(plain, LISTED, { mode, questionNos: [1] })).not.toHaveProperty("missed");
+  });
+});

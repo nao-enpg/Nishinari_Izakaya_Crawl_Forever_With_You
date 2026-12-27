@@ -373,7 +373,7 @@ export const en = {
       placeholder: "e.g. A quiet standing bar?",
       send: "Send",
       count: "{n}/{max}",
-      turns_left: "{n} more questions",
+      turns_left: "Questions left in this chat: {n}",
       finished: "That's all for this chat. Ask me again anytime 😊",
       new_chat: "Start a new chat",
       invalid: "Please write 1 to 200 characters",

@@ -13,13 +13,13 @@
 //   フォーカスが入力欄（文字を打つ input・textarea・select・contenteditable。checkbox・radio・ボタンの類・range・color・file の input は除く）にある、
 //   visualViewport の高さが読み込んでからの innerHeight の最大の 75% 未満、visualViewport の拡大率がほぼ 1（ピンチで拡大しただけでは隠さない）。
 //   画面の向きが変わったら（orientationchange か innerWidth の変化）、innerHeight の最大をそのときの値に取り直す（T039 のレビュー）。
-//   JavaScript が無いときは隠さない（サーバーの描画は隠さない形）
+//   JavaScript が無いときは隠さない（サーバーの描画は隠さない形）。判定は app/lib/keyboard-area.ts（おぢのシートと共通）
 import { Home, LogIn, Route, Search, UserRound, type LucideIcon } from "lucide-react";
-import { useEffect, useState } from "react";
 import { useLocation, useRouteLoaderData } from "react-router";
 
 import { LocaleLink } from "~/components/locale-link";
 import { useLocale, useT, type Messages } from "~/i18n";
+import { useTypingWithKeyboard } from "~/lib/keyboard-area";
 import { navItems, type NavItem } from "~/lib/nav-items";
 import { cn } from "~/lib/utils";
 import type { loader } from "~/root";
@@ -45,71 +45,6 @@ function labelOf(t: Messages, labelKey: string): string {
     default:
       throw new Error(`ナビの項目の名前が辞書に無い: ${labelKey}`);
   }
-}
-
-/** 文字を打たない input の type（フォーカスがあってもキーボードが出ない。T039 のレビュー） */
-const NON_TEXT_INPUT_TYPES = ["checkbox", "radio", "button", "submit", "reset", "range", "color", "file"];
-/** 文字を打つ input（type が上の一覧に無いもの。type が無い・知らない値は text として扱う） */
-const TEXT_INPUT_SELECTOR = `input${NON_TEXT_INPUT_TYPES.map((type) => `:not([type="${type}" i])`).join("")}`;
-
-/** 入力欄か（R-03。キーボードが出る要素） */
-function isTextEntry(element: Element | null): boolean {
-  if (element === null) return false;
-  if (element instanceof HTMLElement && element.isContentEditable) return true;
-  return element.matches(`${TEXT_INPUT_SELECTOR}, textarea, select`);
-}
-
-/** 拡大率がほぼ 1 とみなす幅 */
-const SCALE_TOLERANCE = 0.05;
-/** キーボードが出ているとみなす高さの割合（読み込んでからの innerHeight の最大に対して） */
-const KEYBOARD_HEIGHT_RATIO = 0.75;
-
-/** スマホのキーボードが出ていて、入力欄に打っているか（R-03 の3つの条件）。サーバーの描画と、動き出す前は false */
-function useTypingWithKeyboard(): boolean {
-  const [typing, setTyping] = useState(false);
-  useEffect(() => {
-    const visual = window.visualViewport;
-    if (!visual) return;
-    let maxInnerHeight = window.innerHeight;
-    let lastInnerWidth = window.innerWidth;
-    let frame = 0;
-    const evaluate = () => {
-      // 画面の向きが変わった（幅が変わった）ら、高さの最大を今の値に取り直す（縦の向きの最大のまま横の向きで比べると、いつも隠れるため）
-      if (window.innerWidth !== lastInnerWidth) {
-        lastInnerWidth = window.innerWidth;
-        maxInnerHeight = window.innerHeight;
-      }
-      maxInnerHeight = Math.max(maxInnerHeight, window.innerHeight);
-      const keyboard = visual.height < maxInnerHeight * KEYBOARD_HEIGHT_RATIO;
-      const zoomed = Math.abs(visual.scale - 1) > SCALE_TOLERANCE;
-      setTyping(isTextEntry(document.activeElement) && keyboard && !zoomed);
-    };
-    // フォーカスが移る途中（focusout の時点）は、まだ次の要素にフォーカスが無いので、描画の前にまとめて決める
-    const evaluateLater = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(evaluate);
-    };
-    // 向きが変わったとき: その時点ではまだ幅と高さが古いことがあるので、描画の前に決める（幅の変化で最大を取り直す）
-    const onOrientationChange = () => {
-      lastInnerWidth = Number.NaN;
-      evaluateLater();
-    };
-    visual.addEventListener("resize", evaluate);
-    window.addEventListener("resize", evaluate);
-    window.addEventListener("orientationchange", onOrientationChange);
-    document.addEventListener("focusin", evaluateLater);
-    document.addEventListener("focusout", evaluateLater);
-    evaluate();
-    return () => {
-      cancelAnimationFrame(frame);
-      visual.removeEventListener("resize", evaluate);
-      window.removeEventListener("resize", evaluate);
-      window.removeEventListener("orientationchange", onOrientationChange);
-      document.removeEventListener("focusin", evaluateLater);
-      document.removeEventListener("focusout", evaluateLater);
-    };
-  }, []);
-  return typing;
 }
 
 /** 今の画面のナビの項目 */

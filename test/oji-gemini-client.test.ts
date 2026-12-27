@@ -5,7 +5,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { callGemini, GEMINI_TIMEOUT_MS } from "../app/lib/oji/gemini-client.server";
+import { callGemini, GEMINI_RECOMMEND_TIMEOUT_MS, GEMINI_TIMEOUT_MS, geminiTimeoutMs } from "../app/lib/oji/gemini-client.server";
 import { buildGeminiRequest, type OjiPromptInput } from "../app/lib/oji/prompt.server";
 
 const FAKE_KEY = "test-gemini-key";
@@ -103,6 +103,12 @@ describe("送り方（contracts/gemini.md の 1）", () => {
     await callGemini(firstInput, config());
     expect(captured[0]!.init?.signal).toBeInstanceOf(AbortSignal);
     expect(GEMINI_TIMEOUT_MS).toBe(8_000);
+    // 考える量が medium のおすすめだけ 13 秒（シートの待ち 15 秒の内）
+    expect(GEMINI_RECOMMEND_TIMEOUT_MS).toBe(13_000);
+    expect(geminiTimeoutMs(firstInput)).toBe(8_000);
+    expect(geminiTimeoutMs(recommendInput)).toBe(13_000);
+    expect(geminiTimeoutMs({ ...recommendInput, mode: "others" })).toBe(13_000);
+    expect(geminiTimeoutMs({ ...recommendInput, mode: "pick" })).toBe(8_000);
   });
 
   it("モデルの名前は設定から（URL に入る）", async () => {
