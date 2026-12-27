@@ -31,6 +31,8 @@ const LISTED = SYNTHETIC_SEED_EXTRAS.filter((e) => !e.hidden && e.placeId !== nu
 const SHOP_NAMES = new Map(SYNTHETIC_SEED_DATASET.izakayas.map((shop) => [shop.id, shop.name] as const));
 /** 3文字以上の店名の、載せている店（店名で Google マップの道具を付ける確かめ） */
 const NAMED_SHOP = LISTED.find((id) => Array.from((SHOP_NAMES.get(id) ?? "").replace(/\s/g, "")).length >= 3)!;
+/** 出典の店の番号の形（place_id のまま。2026-12-27 に本物の応答で確かめた）。place_id は合成データの形 */
+const NAMED_PLACE = `synthetic-place-${String(NAMED_SHOP).padStart(4, "0")}`;
 
 type Reply = { reply: string; picks: { id: number; reason: string }[] };
 type GeminiPlan = { status?: number; output?: unknown; grounding?: unknown; throwTimeout?: boolean };
@@ -202,7 +204,7 @@ describe("1回目", () => {
 
   it("Google マップを使った1往復目の送り直しは、出典なしで返さず 409 conflict", async () => {
     const name = SHOP_NAMES.get(NAMED_SHOP)!;
-    stubApis({ maps: () => ({ grounding: { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=1", title: name } }] } }) });
+    stubApis({ maps: () => ({ grounding: { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=1", title: name, placeId: NAMED_PLACE } }] } }) });
     const requestId = newRequestId();
     const first = await runRouteAction(askRoute.action, askFirst(`${name}って開いてる？`, requestId), MARKED_USER);
     expect((first.json as { sources: unknown[] }).sources.length).toBeGreaterThan(0);
@@ -270,7 +272,7 @@ describe("2・3回目", () => {
   it("Google マップを使った往復の送り直しは、出典なしで返さず 409 conflict（出典は保存しないため）", async () => {
     const name = SHOP_NAMES.get(NAMED_SHOP)!;
     stubApis({
-      maps: () => ({ grounding: { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=1", title: name } }] } }),
+      maps: () => ({ grounding: { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=1", title: name, placeId: NAMED_PLACE } }] } }),
     });
     const id = await started();
     const second = await runRouteAction(askRoute.action, askNext(id, 2, `${name}って開いてる？`), MARKED_USER);
@@ -341,7 +343,7 @@ describe("2・3回目", () => {
 // 2026-12-27: Gemini は道具と JSON の形を一緒に受けない（400）ので、JSON の答えと Google マップだけの文章を同時に呼ぶ
 describe("Google マップ（US3）", () => {
   const name = SHOP_NAMES.get(NAMED_SHOP)!;
-  const GROUNDING = { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=123", title: name } }, { maps: { uri: "http://insecure", title: "x" } }] };
+  const GROUNDING = { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=123", title: name, placeId: NAMED_PLACE } }, { maps: { uri: "http://insecure", title: "x", placeId: NAMED_PLACE } }] };
   const base = { output: { reply: "サイトだけの答えだヨ", picks: [{ id: NAMED_SHOP, reason: "ここ" }] } };
   const idOf = (outcome: { json: unknown }) => (outcome.json as { consultationId: number }).consultationId;
 
@@ -367,6 +369,18 @@ describe("Google マップ（US3）", () => {
     expect(dump).not.toContain("maps.google.com");
     expect(expectOneOjiLine(outcome)).toMatchObject({ geminiStatus: 200, maps: true, mapsStatus: 200, sources: 1, fallback: false });
     expectNoUserValuesSent([...geminiCalls, ...mapsCalls]);
+    // 店の place_id は突き合わせだけに使い、Gemini に送らない
+    for (const call of [...geminiCalls, ...mapsCalls]) expect(call.body).not.toContain("synthetic-place-");
+  });
+
+  // 2026-12-27 の staging で、同じ名前の別の店の定休日を出典つきで答えた
+  it("出典が聞かれた店と違う店（同じ名前の別の店）なら、その文章を使わず、サイトだけの答えを返す", async () => {
+    const other = { groundingChunks: [{ maps: { uri: "https://maps.google.com/?cid=999", title: name, placeId: "other-place" } }] };
+    stubApis({ gemini: () => base, maps: () => ({ output: "水曜日が休みだヨ", grounding: other }) });
+    const outcome = await runRouteAction(askRoute.action, askFirst(`${name}の定休日は？`), MARKED_USER);
+    expect(outcome.json).toMatchObject({ reply: "サイトだけの答えだヨ", sources: [] });
+    expect((await freeTurns(idOf(outcome)))[0]).toMatchObject({ maps_used: 0 });
+    expect(expectOneOjiLine(outcome)).toMatchObject({ maps: true, mapsStatus: 200, sources: 0, fallback: false, otherPlace: true });
   });
 
   it("店選びの質問では Google マップを呼ばない", async () => {

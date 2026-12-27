@@ -128,12 +128,25 @@ export function OjiEntryView({ t, onPick, onFree }: { t: Messages; onPick: () =>
   );
 }
 
-/** 出典の行（contracts/screens.md の 3、research.md R-09） */
-function OjiMapsSources({ t, sources }: { t: Messages; sources: OjiFreeTurn["sources"] }) {
-  if (sources.length === 0) return null;
+/** おぢの答え（吹き出し）。Google マップで調べた往復は、おぢの一言と、Google マップの文章と出典の枠に分ける（混ぜない。contracts/screens.md の 3） */
+function OjiFreeReply({ t, turn, index }: { t: Messages; turn: OjiFreeTurn; index: number }) {
+  const bubble = "whitespace-pre-wrap break-words rounded-[20px] rounded-tl-sm bg-muted px-4 py-3";
+  if (turn.sources.length === 0) return <p className={bubble}>{turn.reply}</p>;
+  const leads = t.oji.free.maps_leads;
   return (
-    <div data-oji-sources="" className="flex flex-col gap-1 text-sm text-muted-foreground">
+    <>
+      <p className={bubble}>{leads[index % leads.length]}</p>
+      <OjiMapsAnswer t={t} reply={turn.reply} sources={turn.sources} />
+    </>
+  );
+}
+
+/** Google マップの文章と出典の枠（contracts/screens.md の 3、research.md R-09）。文章は書き換えずにそのまま出す */
+function OjiMapsAnswer({ t, reply, sources }: { t: Messages; reply: string; sources: OjiFreeTurn["sources"] }) {
+  return (
+    <div data-oji-sources="" className="flex flex-col gap-2 rounded-lg border px-4 py-3 text-sm text-muted-foreground">
       <p>{t.oji.free.sources_lead}</p>
+      <p className="whitespace-pre-wrap break-words text-base text-foreground">{reply}</p>
       <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
         {/* 「Google Maps」は Google の決まりの色（白・#1F1F1F・#5E5E5E）のうち、暗い地で 4.5:1 を超える白にする */}
         <span translate="no" className="whitespace-nowrap font-normal text-white">
@@ -270,8 +283,7 @@ export function OjiFreeView({
               {turn.question}
             </p>
             <div className="flex max-w-[95%] flex-col gap-2 self-start">
-              <p className="whitespace-pre-wrap break-words rounded-[20px] rounded-tl-sm bg-muted px-4 py-3">{turn.reply}</p>
-              <OjiMapsSources t={t} sources={turn.sources} />
+              <OjiFreeReply t={t} turn={turn} index={index} />
             </div>
             {turn.izakayas.length > 0 && (
               <OjiShopCards

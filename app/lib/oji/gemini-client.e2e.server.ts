@@ -146,13 +146,13 @@ const FREE_TEXT = {
   ja: {
     answer: (turn: number) => `${turn}回目の答えだヨ。この2軒がええと思うヨ😎`,
     chat: "おぢは、店のことなら聞けるヨ😉",
-    maps: "Google マップの情報も見たヨ。夜まで開いてるみたいだヨ😃",
+    maps: "夜の11時まで開いています。",
     reasons: ["静かに呑めるヨ😃", "つまみがうまいんダ🍺"],
   },
   en: {
     answer: (turn: number) => `Answer number ${turn}. These two should be good 😎`,
     chat: "I can only help with the shops 😉",
-    maps: "I checked Google Maps too. Looks like it's open late 😃",
+    maps: "It is open until 11 PM.",
     reasons: ["Quiet and relaxed 😃", "The snacks are great 🍺"],
   },
 } as const;
@@ -173,8 +173,8 @@ export async function callFreeGemini(input: OjiFreePromptInput, _config: GeminiC
 }
 
 /** E2E の決まった Google マップの文章を返す（外に通信しない） */
-export async function callFreeMaps(input: OjiFreePromptInput, _config: GeminiConfig, _timeoutMs: number): Promise<FreeMapsCallResult> {
+export async function callFreeMaps(input: OjiFreePromptInput, _config: GeminiConfig, _timeoutMs: number, _placeIds: readonly string[]): Promise<FreeMapsCallResult> {
   const first = input.izakayas[0];
   const sources = first === undefined ? [] : [{ uri: `https://maps.google.com/?cid=${first.id}`, title: first.name }];
-  return { ok: true, status: 200, reply: FREE_TEXT[input.locale === "en" ? "en" : "ja"].maps, sources, usage: STUB_USAGE };
+  return { ok: true, status: 200, reply: FREE_TEXT[input.locale === "en" ? "en" : "ja"].maps, sources, otherPlace: false, usage: STUB_USAGE };
 }

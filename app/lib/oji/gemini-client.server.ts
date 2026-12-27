@@ -143,8 +143,13 @@ export type OjiMapsSource = { uri: string; title: string };
 
 type FreeCallFailure = { ok: false; reason: "resting" | "timeout" | "failed"; status: number | null; usage: GeminiUsage };
 export type FreeGeminiCallResult = { ok: true; status: number; output: OjiFreeOutput; usage: GeminiUsage } | FreeCallFailure;
-/** Google マップだけの文章の結果。sources が空のとき（調べなかった・出典が返らなかった）は、呼ぶ側が文章を使わない */
-export type FreeMapsCallResult = { ok: true; status: number; reply: string; sources: OjiMapsSource[]; usage: GeminiUsage } | FreeCallFailure;
+/**
+ * Google マップだけの文章の結果。sources が空のとき（調べなかった・出典が返らなかった・別の店の出典だった）は、呼ぶ側が文章を使わない。
+ * otherPlace は、出典に聞かれた店のほかの店（同じ名前の別の店など）があったこと
+ */
+export type FreeMapsCallResult =
+  | { ok: true; status: number; reply: string; sources: OjiMapsSource[]; otherPlace: boolean; usage: GeminiUsage }
+  | FreeCallFailure;
 
 /** 出典の数の上限（画面の1行に収める） */
 const MAPS_SOURCES_MAX = 5;
@@ -164,6 +169,20 @@ export function readMapsSources(body: unknown): OjiMapsSource[] {
     if (sources.length >= MAPS_SOURCES_MAX) break;
   }
   return sources;
+}
+
+/**
+ * 出典の店（groundingChunks[].maps.placeId）が、どれも placeIds の店か。出典が無ければ true。
+ * 番号は、本物の応答では place_id のまま（2026-12-27 に確かめた）。公式文書には places/{place_id} とあるので、どちらの形も受ける
+ */
+function onlyAskedPlaces(body: unknown, placeIds: readonly string[]): boolean {
+  const chunks = (body as { candidates?: { groundingMetadata?: { groundingChunks?: unknown } }[] } | null)?.candidates?.[0]?.groundingMetadata?.groundingChunks;
+  if (!Array.isArray(chunks)) return true;
+  const asked = new Set(placeIds);
+  return chunks.every((chunk) => {
+    const maps = (chunk as { maps?: { placeId?: unknown } } | null)?.maps;
+    return maps === undefined || (typeof maps.placeId === "string" && asked.has(maps.placeId.replace(/^places\//, "")));
+  });
 }
 
 /** 自由に聞くの要求を1回送り、200 の本文（JSON を読んだもの）とトークンを返す */
@@ -211,11 +230,15 @@ export async function callFreeGemini(input: OjiFreePromptInput, config: GeminiCo
   return { ok: true, status: 200, output, usage: result.usage };
 }
 
-/** Google マップだけの文章を1回呼ぶ（input.izakayas は調べる店だけ）。太字の印（**）は、画面が文字のまま出すので外す */
-export async function callFreeMaps(input: OjiFreePromptInput, config: GeminiConfig, timeoutMs: number): Promise<FreeMapsCallResult> {
+/**
+ * Google マップだけの文章を1回呼ぶ（input.izakayas は調べる店だけ）。太字の印（**）は、画面が文字のまま出すので外す。
+ * placeIds は調べる店の place_id。Gemini には送らず、出典の店と突き合わせるだけに使う（同じ名前の別の店の情報を答えないため）
+ */
+export async function callFreeMaps(input: OjiFreePromptInput, config: GeminiConfig, timeoutMs: number, placeIds: readonly string[]): Promise<FreeMapsCallResult> {
   const result = await postFree(buildFreeMapsRequest(input), config, timeoutMs);
   if (!result.ok) return result;
   const reply = parseFreeReply((readGeminiText(result.body) ?? "").replaceAll("**", ""));
   if (reply === null) return { ok: false, reason: "failed", status: 200, usage: result.usage };
-  return { ok: true, status: 200, reply, sources: readMapsSources(result.body), usage: result.usage };
+  const otherPlace = !onlyAskedPlaces(result.body, placeIds);
+  return { ok: true, status: 200, reply, sources: otherPlace ? [] : readMapsSources(result.body), otherPlace, usage: result.usage };
 }

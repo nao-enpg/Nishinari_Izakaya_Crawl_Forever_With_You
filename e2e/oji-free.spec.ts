@@ -20,7 +20,7 @@ const FREE_TEXTS: Record<Locale, { lead: string; field: string; send: string; tu
     turnsLeft: (n) => `このおぢにはあと${n}回聞けます`,
     finished: "この相談はここまでだヨ。また聞いてネ😊",
     newChat: "新しく相談する",
-    sourcesLead: "次の Google マップの情報も使って答えました",
+    sourcesLead: "Google マップの案内",
   },
   en: {
     lead: "Ask me anything. I'll look through the shops on this site 😉",
@@ -29,7 +29,7 @@ const FREE_TEXTS: Record<Locale, { lead: string; field: string; send: string; tu
     turnsLeft: (n) => `Questions left in this chat: ${n}`,
     finished: "That's all for this chat. Ask me again anytime 😊",
     newChat: "Start a new chat",
-    sourcesLead: "This answer also uses information from Google Maps",
+    sourcesLead: "From Google Maps",
   },
 };
 
@@ -119,12 +119,14 @@ test.describe("自由に聞く（US2・US3）", () => {
     await expect(sheet.getByRole("article")).toHaveCount(0);
   });
 
-  test("店の名前を書くと、Google マップの出典の行が出る（訳さない Google Maps・新しいタブのリンク）", async ({ page }, testInfo) => {
+  test("店の名前を書くと、おぢの一言と、Google マップの文章と出典の枠が出る（訳さない Google Maps・新しいタブのリンク）", async ({ page }, testInfo) => {
     await loginAsNewPerson(page, testInfo, "ja");
     const sheet = await openFree(page, "ja");
     expect(await ask(page, sheet, "ja", `${firstShopName}って何時まで開いてる？`)).toBe(200);
     const sources = sheet.locator("[data-oji-sources]");
+    await expect(sheet.getByText("Google マップで、調べてきたヨ😎👍 下を、見てネ🍺", { exact: true })).toBeVisible();
     await expect(sources).toContainText(FREE_TEXTS.ja.sourcesLead);
+    await expect(sources.getByText("夜の11時まで開いています。", { exact: true })).toBeVisible();
     await expect(sources.locator('span[translate="no"]')).toHaveText("Google Maps");
     const link = sources.getByRole("link").first();
     await expect(link).toHaveAttribute("target", "_blank");
