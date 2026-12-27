@@ -7,12 +7,14 @@
 // - E2E のビルドでは、vite.config.ts の別名でこのファイルが gemini-client.e2e.server.ts に替わる（読み込みの書き方は `~/lib/oji/gemini-client.server` の1つだけ）
 // - F11（specs/011-oji-variety の contracts/gemini.md の 1・4）: 検査に、反応（wantReaction）とおすすめの種類（mode）を要求の材料から渡す。
 //   おまかせの文は要求の材料に入れない（Gemini に渡さない）ので、3つ目の引数で受けて検査に渡す
-import { buildFreeGeminiRequest, type OjiFreePromptInput } from "./free-prompt.server";
+import { buildFreeGeminiRequest, buildFreeMapsRequest, type OjiFreePromptInput } from "./free-prompt.server";
 import {
   parseFreeOutput,
+  parseFreeReply,
   parseQuestionOutput,
   parseRecommendOutput,
   readGeminiJson,
+  readGeminiText,
   type OjiFreeOutput,
   type OjiQuestionOutput,
   type OjiRecommendOutput,
@@ -139,9 +141,10 @@ export async function callGemini(input: OjiPromptInput, config: GeminiConfig, op
 /** Google マップの出典（D1 に保存しない。タブの中の会話にだけ持つ。FR-019） */
 export type OjiMapsSource = { uri: string; title: string };
 
-export type FreeGeminiCallResult =
-  | { ok: true; status: number; output: OjiFreeOutput; usage: GeminiUsage; sources: OjiMapsSource[] }
-  | { ok: false; reason: "resting" | "timeout" | "failed"; status: number | null; usage: GeminiUsage };
+type FreeCallFailure = { ok: false; reason: "resting" | "timeout" | "failed"; status: number | null; usage: GeminiUsage };
+export type FreeGeminiCallResult = { ok: true; status: number; output: OjiFreeOutput; usage: GeminiUsage } | FreeCallFailure;
+/** Google マップだけの文章の結果。sources が空のとき（調べなかった・出典が返らなかった）は、呼ぶ側が文章を使わない */
+export type FreeMapsCallResult = { ok: true; status: number; reply: string; sources: OjiMapsSource[]; usage: GeminiUsage } | FreeCallFailure;
 
 /** 出典の数の上限（画面の1行に収める） */
 const MAPS_SOURCES_MAX = 5;
@@ -163,8 +166,8 @@ export function readMapsSources(body: unknown): OjiMapsSource[] {
   return sources;
 }
 
-/** 自由に聞くの Gemini を1回呼ぶ（道具を付けるかは input.mapsTool。呼び直しは呼ぶ側が決める） */
-export async function callFreeGemini(input: OjiFreePromptInput, config: GeminiConfig, timeoutMs: number): Promise<FreeGeminiCallResult> {
+/** 自由に聞くの要求を1回送り、200 の本文（JSON を読んだもの）とトークンを返す */
+async function postFree(request: object, config: GeminiConfig, timeoutMs: number): Promise<{ ok: true; body: unknown; usage: GeminiUsage } | FreeCallFailure> {
   const apiKey = config.apiKey?.trim() ?? "";
   if (apiKey === "") return { ok: false, reason: "resting", status: null, usage: NO_USAGE };
   if (timeoutMs <= 0) return { ok: false, reason: "timeout", status: null, usage: NO_USAGE };
@@ -178,31 +181,41 @@ export async function callFreeGemini(input: OjiFreePromptInput, config: GeminiCo
     response = await fetch(`${ENDPOINT_BASE}${encodeURIComponent(config.model)}:generateContent`, {
       method: "POST",
       headers,
-      body: JSON.stringify(buildFreeGeminiRequest(input)),
+      body: JSON.stringify(request),
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
     const timedOut = error instanceof Error && error.name === "TimeoutError";
     return { ok: false, reason: timedOut ? "timeout" : "failed", status: null, usage: NO_USAGE };
   }
-  if (response.status === 429) {
-    await response.body?.cancel().catch(() => {});
-    return { ok: false, reason: "resting", status: 429, usage: NO_USAGE };
-  }
   if (response.status !== 200) {
     await response.body?.cancel().catch(() => {});
-    return { ok: false, reason: "failed", status: response.status, usage: NO_USAGE };
+    return { ok: false, reason: response.status === 429 ? "resting" : "failed", status: response.status, usage: NO_USAGE };
   }
-  let body: unknown;
   try {
-    body = await response.json();
+    const body: unknown = await response.json();
+    return { ok: true, body, usage: readUsage(body) };
   } catch (error) {
     const timedOut = error instanceof Error && error.name === "TimeoutError";
     return { ok: false, reason: timedOut ? "timeout" : "failed", status: 200, usage: NO_USAGE };
   }
-  const usage = readUsage(body);
-  const json = readGeminiJson(body);
+}
+
+/** 自由に聞くの答え（JSON。道具なし）を1回呼ぶ */
+export async function callFreeGemini(input: OjiFreePromptInput, config: GeminiConfig, timeoutMs: number): Promise<FreeGeminiCallResult> {
+  const result = await postFree(buildFreeGeminiRequest(input), config, timeoutMs);
+  if (!result.ok) return result;
+  const json = readGeminiJson(result.body);
   const output = json.ok ? parseFreeOutput(json.value, new Set(input.izakayas.map((shop) => shop.id))) : null;
-  if (output === null) return { ok: false, reason: "failed", status: 200, usage };
-  return { ok: true, status: 200, output, usage, sources: input.mapsTool ? readMapsSources(body) : [] };
+  if (output === null) return { ok: false, reason: "failed", status: 200, usage: result.usage };
+  return { ok: true, status: 200, output, usage: result.usage };
+}
+
+/** Google マップだけの文章を1回呼ぶ（input.izakayas は調べる店だけ）。太字の印（**）は、画面が文字のまま出すので外す */
+export async function callFreeMaps(input: OjiFreePromptInput, config: GeminiConfig, timeoutMs: number): Promise<FreeMapsCallResult> {
+  const result = await postFree(buildFreeMapsRequest(input), config, timeoutMs);
+  if (!result.ok) return result;
+  const reply = parseFreeReply((readGeminiText(result.body) ?? "").replaceAll("**", ""));
+  if (reply === null) return { ok: false, reason: "failed", status: 200, usage: result.usage };
+  return { ok: true, status: 200, reply, sources: readMapsSources(result.body), usage: result.usage };
 }

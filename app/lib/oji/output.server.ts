@@ -127,20 +127,26 @@ const responseSchema = z.object({
  * 候補が無い・STOP でない（MAX_TOKENS など）・文が無い・JSON でないときは失敗
  */
 export function readGeminiJson(responseBody: unknown): { ok: true; value: unknown } | { ok: false } {
-  const parsed = responseSchema.safeParse(responseBody);
-  if (!parsed.success) return { ok: false };
-  const candidate = parsed.data.candidates[0]!;
-  if (candidate.finishReason !== "STOP") return { ok: false };
-  const answer = (candidate.content?.parts ?? [])
-    .filter((part) => part.thought !== true)
-    .map((part) => part.text ?? "")
-    .join("");
-  if (answer.trim() === "") return { ok: false };
+  const answer = readGeminiText(responseBody);
+  if (answer === null) return { ok: false };
   try {
     return { ok: true, value: JSON.parse(answer) };
   } catch {
     return { ok: false };
   }
+}
+
+/** 応答の本文から、答えの文を取り出す（決まりは readGeminiJson と同じ）。無ければ null */
+export function readGeminiText(responseBody: unknown): string | null {
+  const parsed = responseSchema.safeParse(responseBody);
+  if (!parsed.success) return null;
+  const candidate = parsed.data.candidates[0]!;
+  if (candidate.finishReason !== "STOP") return null;
+  const answer = (candidate.content?.parts ?? [])
+    .filter((part) => part.thought !== true)
+    .map((part) => part.text ?? "")
+    .join("");
+  return answer.trim() === "" ? null : answer;
 }
 
 /**
@@ -214,6 +220,12 @@ const FREE_REPLY_MAX = OJI_FREE_REPLY_MAX;
 /** reply に入れてはいけないもの（改行は段落に使ってよいので、改行のほかの制御文字だけを止める） */
 const FREE_REPLY_FORBIDDEN = /http|www\.|[<>]|[\u0000-\u0009\u000B-\u001F\u007F-\u009F]|[\u202A-\u202E\u2066-\u2069]/iu;
 
+/** 答えの文を確かめる（改行は3つ以上続けない形にそろえる。空・600 字超え・禁じたものを含むなら null） */
+export function parseFreeReply(value: string): string | null {
+  const reply = value.replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  return codePoints(reply) < 1 || codePoints(reply) > FREE_REPLY_MAX || FREE_REPLY_FORBIDDEN.test(reply) ? null : reply;
+}
+
 /**
  * 自由に聞くの答えを確かめる。reply は空でなく 600 字まで（改行は3つ以上続けない形にそろえる）。picks は形の合うものだけを見て、
  * 渡した店の番号だけを残し、重なりは前を残し、3店まで。reply が合わなければ失敗（null）
@@ -223,8 +235,8 @@ export function parseFreeOutput(value: unknown, listedIds: ReadonlySet<number>):
   const record = value as Record<string, unknown>;
   if (Object.keys(record).some((key) => key !== "reply" && key !== "picks")) return null;
   if (typeof record.reply !== "string" || !Array.isArray(record.picks)) return null;
-  const reply = record.reply.replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-  if (codePoints(reply) < 1 || codePoints(reply) > FREE_REPLY_MAX || FREE_REPLY_FORBIDDEN.test(reply)) return null;
+  const reply = parseFreeReply(record.reply);
+  if (reply === null) return null;
   const picks: { id: number; reason: string }[] = [];
   for (const item of record.picks) {
     const parsed = pickSchema.safeParse(item);
