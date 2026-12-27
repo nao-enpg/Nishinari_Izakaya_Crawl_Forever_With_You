@@ -1,8 +1,8 @@
 // Google マップで調べる店の判定（specs/025-oji-rag の research.md S-02、spec FR-018）。純粋な関数。
-// - 質問に載せている店の店名がそのまま入っている（retrieval.ts の shopsNamedIn。3文字未満の店名は比べない）→ その店
+// - 質問に載せている店の店名（略したものを含む。shop-names.ts の shopsNamedIn）が入っている → その店
 // - または、前の答えの店を指す言葉があり、同じ相談の前の往復ですすめた店がある → その店（すすめた順）
 // どちらも無ければ空（店選びの質問・雑談では調べない）。サーバーが呼ぶ前に決める
-import { nameKey, shopsNamedIn } from "./retrieval";
+import { nameKey, shopsNamedIn } from "./shop-names";
 
 /** 前の答えの店を指す言葉（日本語と英語。NFKC・空白なし・小文字にそろえて比べる） */
 const POINTER_WORDS = [
