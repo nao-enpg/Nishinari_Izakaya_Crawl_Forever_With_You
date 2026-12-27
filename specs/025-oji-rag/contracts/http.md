@@ -44,5 +44,5 @@ F10 の共通の決まり（POST だけ、JSON の本文、`userContext` で 401
 
 ## 3. ログの1行（`type: "oji"`）
 
-- `step` に `ask` を足し、`maps`（Google マップを調べたか）・`mapsStatus`（その呼び出しの応答の状態の番号）・`sources`（出典の数）・`fallback`（調べた文章が失敗で、サイトだけの答えにしたか）を足す（`ms` は今もある）。質問の文・答えの文・ベクトル・店の番号・相談の番号は出さない。
+- `step` に `ask` を足し、`maps`（Google マップを調べたか）・`mapsStatus`（その呼び出しの応答の状態の番号）・`sources`（出典の数）・`fallback`（調べた文章が失敗で、サイトだけの答えにしたか）・`otherPlace`（出典が聞かれた店と違い、使わなかったとき。true のときだけ）を足す（`ms` は今もある）。質問の文・答えの文・ベクトル・店の番号・相談の番号は出さない。
 - 定期処理の1行（research.md R-12）: `job` が `oji-embeddings`（`made`・`removed`・`ms`）と `oji-free-cleanup`（`cleared`・`ms`）。番号・本文・ベクトルは出さない。

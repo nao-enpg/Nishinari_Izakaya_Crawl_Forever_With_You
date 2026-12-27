@@ -146,13 +146,13 @@ const FREE_TEXT = {
   ja: {
     answer: (turn: number) => `${turn}回目の答えだヨ。この2軒がええと思うヨ😎`,
     chat: "おぢは、店のことなら聞けるヨ😉",
-    maps: "Google マップの情報も見たヨ。夜まで開いてるみたいだヨ😃",
+    maps: "夜の11時まで開いています。",
     reasons: ["静かに呑めるヨ😃", "つまみがうまいんダ🍺"],
   },
   en: {
     answer: (turn: number) => `Answer number ${turn}. These two should be good 😎`,
     chat: "I can only help with the shops 😉",
-    maps: "I checked Google Maps too. Looks like it's open late 😃",
+    maps: "It is open until 11 PM.",
     reasons: ["Quiet and relaxed 😃", "The snacks are great 🍺"],
   },
 } as const;

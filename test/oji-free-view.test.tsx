@@ -109,7 +109,14 @@ describe("自由に聞くの画面（contracts/screens.md の 2）", () => {
     expect(messages.ja.oji.free.lead).toBe("なんでも聞いてネ。おぢが載せてる店から探すヨ😉");
     expect(messages.ja.oji.free.turns_left).toBe("このおぢにはあと{n}回聞けます");
     expect(messages.en.oji.free.turns_left).toBe("Questions left in this chat: {n}");
-    expect(messages.ja.oji.free.sources_lead).toBe("次の Google マップの情報も使って答えました");
+    expect(messages.ja.oji.free.sources_lead).toBe("Google マップの案内");
+    expect(messages.ja.oji.free.maps_leads).toHaveLength(3);
+    expect(messages.en.oji.free.maps_leads).toHaveLength(3);
+    // おぢ構文だけ。関西弁は使わない（oji-voice.md。2026-12-27 Nao）
+    for (const lead of messages.ja.oji.free.maps_leads) {
+      expect(lead).toMatch(/[ヨネ]\p{Emoji_Presentation}/u);
+      expect(lead).not.toMatch(/やで|ええ|やな|とる|へん|おおきに/);
+    }
   });
 
   it.each(LOCALES)("%s: 始めは一言・ラベルつきの欄（複数行）・0/200・送る（中身が無いので押せない）。残りの回数は出さない", (locale) => {
@@ -137,9 +144,29 @@ describe("自由に聞くの画面（contracts/screens.md の 2）", () => {
     expect(html).toContain("このおぢにはあと2回聞けます");
   });
 
-  it("出典が無ければ出典の行を出さない", () => {
+  it("出典があるときは、おぢの吹き出しに一言を出し、Google マップの文章は出典と同じ別の枠に、そのまま出す（混ぜない）", () => {
+    const turn = answered().turns[0]!;
+    const html = render({ ...answered(), turns: [turn, { ...turn, question: "2つめの質問" }] });
+    const frames = html.split("data-oji-sources").slice(1);
+    expect(frames).toHaveLength(2);
+    for (const [index, frame] of frames.entries()) {
+      // 枠の中: 見出し → 文章 → Google Maps の表記と出典
+      const order = [messages.ja.oji.free.sources_lead, "合成の答えだヨ\n2行目", ">Google Maps<", "架空酒場いち"].map((text) => frame.indexOf(text));
+      expect(order.every((at, i) => at > (order[i - 1] ?? 0))).toBe(true);
+      // 一言は往復ごとに替え、枠の前（別の吹き出し）に出す
+      const lead = messages.ja.oji.free.maps_leads[index]!;
+      expect(html.indexOf(lead)).toBeGreaterThan(-1);
+      expect(frame.split("</div>")[0]).not.toContain(lead);
+    }
+    // 文章は枠の中の1回だけ（吹き出しには出さない）
+    expect(html.match(/合成の答えだヨ/g)).toHaveLength(2);
+  });
+
+  it("出典が無ければ、答えをおぢの吹き出しに出し、Google マップの一言と枠を出さない", () => {
     const state = answered();
     const html = render({ ...state, turns: [{ ...state.turns[0]!, sources: [] }] });
+    expect(html).toContain("合成の答えだヨ\n2行目");
+    expect(html).not.toContain(messages.ja.oji.free.maps_leads[0]);
     expect(html).not.toContain("data-oji-sources");
     expect(html).not.toContain("Google Maps");
   });

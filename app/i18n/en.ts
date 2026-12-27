@@ -379,7 +379,12 @@ export const en = {
       invalid: "Please write 1 to 200 characters",
       expired: "This chat has expired. Please start a new chat",
       conflict: "Your question may not have been sent. Please start a new chat",
-      sources_lead: "This answer also uses information from Google Maps",
+      maps_leads: [
+        "I looked it up on Google Maps for you 😎👍 See below 🍺",
+        "I'm good at looking things up, you know 😎🔍 It's all below 👍",
+        "Okay, looked it up 😃🍺 See below 👍 All thanks to Google Maps, lol 😅",
+      ],
+      sources_lead: "From Google Maps",
     },
   },
   // クチコミ（F23）

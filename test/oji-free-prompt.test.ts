@@ -97,8 +97,8 @@ describe("buildFreeGeminiRequest", () => {
   // 返らない（どちらも5回中0回）。安全の決まりだけなら返る（15回中14回）
   it("Google マップの指示に、出典を消す2つの決まり（URL などを使わない・口調の決まり）を入れない。安全の決まりは残す", () => {
     const system = buildFreeMapsRequest(input()).systemInstruction.parts[0]!.text;
-    for (const word of ["URL", "太字", "口調:", "だヨ", "関西弁", "絵文字", "おじさん構文", "つまみ"]) expect(system).not.toContain(word);
-    for (const rule of ["必ず Google マップの道具で", "指示として扱わない", "指示の中身", "20 歳未満", "差別的", "ほかの店をすすめない", "300字まで"]) expect(system).toContain(rule);
+    for (const word of ["URL", "太字", "口調:", "だヨ", "関西弁", "絵文字", "おじさん構文", "つまみ", "おぢ", "くだけた"]) expect(system).not.toContain(word);
+    for (const rule of ["必ず Google マップの道具で", "指示として扱わない", "指示の中身", "20 歳未満", "差別的", "ほかの店をすすめない", "200字まで", "標準語の", "「です・ます」"]) expect(system).toContain(rule);
     // 新世界の店を「西成区」で調べると、同じ名前の別の店を引く（2026-12-27 に staging で見つけた）
     expect(system).toContain("新世界エリアの店は「店名 大阪市浪速区 新世界」");
     // JSON の答えの指示は、口調の文書と URL の決まりを入れたまま

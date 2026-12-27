@@ -437,7 +437,13 @@ export const ja = {
       invalid: "1〜200文字で書いてください",
       expired: "この相談は時間がたったので、新しく相談してください",
       conflict: "送れなかったかもしれません。新しく相談してください",
-      sources_lead: "次の Google マップの情報も使って答えました",
+      // Google マップで調べた往復の、おぢの吹き出しの一言（往復ごとに1つ。Google マップの文章とは別の吹き出しに出す）
+      maps_leads: [
+        "Google マップで、調べてきたヨ😎👍 下を、見てネ🍺",
+        "おぢ、調べものも、得意なんだヨ😎🔍 下に、書いてあるヨ👍",
+        "よし、調べてきたヨ😃🍺 下の、案内を、見てネ👍 ナンチャッテ、Google マップの、おかげだヨ😅💦",
+      ],
+      sources_lead: "Google マップの案内",
     },
   },
   // クチコミ（F23。specs/023-izakaya-reviews の research.md の「文言の案」。関門1で Nao が承認）。`{n}` は fillMessage で埋める。キーは使う Phase で足す
