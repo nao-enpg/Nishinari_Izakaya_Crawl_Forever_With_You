@@ -507,7 +507,7 @@ export const ja = {
     // 出典: Apple の iPhone ユーザガイド（Safari のブックマークとホーム画面への追加）、Google の Chrome ヘルプ（ウェブアプリを使う。iPhone・Android）
     title: "ホーム画面に追加する",
     // iPhone・iPad の Safari（ページメニューの「共有」から）
-    ios_step1: "アドレス欄の左のボタン（≡）を押して、「共有」を選びます。",
+    ios_step1: "アドレス欄の左のページメニューボタン（≡）を押して、「共有」を選びます。",
     ios_step1_note: "タブの表示を「下」か「上」にしているときは、共有ボタン（四角から上向きの矢印）を押します。",
     ios_step2: "「ホーム画面に追加」を選びます。",
     ios_step2_note: "見当たらないときは、下へスクロールします。",
@@ -515,13 +515,21 @@ export const ja = {
     // iPhone・iPad の Chrome（アドレスバーの右の共有ボタンから）。2つ目の手順と注意は Safari と同じ ios_step2・ios_step2_note を使う
     ios_chrome_step1: "アドレスバーの右の共有ボタン（四角から上向きの矢印）を押します。",
     ios_chrome_step3: "右上の「追加」を押します。",
-    // iPhone・iPad の手順の下の一文（Safari と Chrome で同じ）
+    // iPhone・iPad のほかのブラウザ（Edge・Firefox・Google アプリなど）。画面がブラウザごとに違うので、どれにも合う言い方にして図を付けない（PR #131 のレビュー）。
+    // 2つ目の手順と注意は ios_step2・ios_step2_note を使う
+    ios_other_step1: "画面の共有ボタン（四角から上向きの矢印）を押します。",
+    ios_other_step3: "「追加」を押します。",
+    // iPhone・iPad の手順の下の一文（どのブラウザでも同じ）
     ios_note: "ホーム画面から開くと、最初の1回だけもう一度ログインします。",
     // Android の Chrome（メニュー〈︙〉から）
-    android_step1: "Chrome のアドレスバーの右の「︙」を押します。",
+    android_step1: "Chrome のアドレスバーの右のメニュー（︙）を押します。",
     android_step1_note: "アドレスバーを画面の下に置いているときは、下の「︙」です。",
     android_step2: "「インストールしてショートカットを作成」を選びます。",
     android_step3: "出てきた確認で「インストール」を押します。",
+    // Android のほかのブラウザ（Samsung Internet・Firefox など）。どれにも合う言い方にして図を付けない（PR #131 のレビュー）
+    android_other_step1: "ブラウザのメニュー（︙ か ≡）を押します。",
+    android_other_step2: "「ホーム画面に追加」か「アプリをインストール」を選びます。",
+    android_other_step3: "出てきた確認で「追加」か「インストール」を押します。",
     // 手順の図の中の名前（図は読み上げない。ブラウザの画面の言葉に合わせる）
     fig_share: "共有",
     fig_add_home: "ホーム画面に追加",

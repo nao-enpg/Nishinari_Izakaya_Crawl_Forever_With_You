@@ -8,8 +8,9 @@
 // - シートは今の Sheet（radix の Dialog）。開くとシートの中へ移る。Trigger を使わず open で開け閉めするので、Radix は閉じた後に戻す先を持たない。
 //   onCloseAutoFocus で「ホーム画面に追加」のボタンへ自分で戻す（FR-009。レビューの高-1）
 // - ブラウザの確認（prompt）が失敗したときは、手順のシートへ進む（レビューの中-3）。パソコンは確認を1回使うとカードが消える（手順が無いため。spec の Edge Cases）
-// - 手順は3種類（iPhone・iPad の Safari、iPhone・iPad の Chrome、Android）。iOS 27 と今の Chrome の画面に合わせ、手順ごとに注意の一文と図を添える
-//   （2026-12-28 Nao「実装に進む」。案C のモック。図は install-guide-figures.tsx で、読み上げない）
+// - 手順は、iPhone・iPad の Safari、iPhone・iPad の Chrome、Android の Chrome の3種類を、iOS 27 と今の Chrome の画面に合わせ、手順ごとに注意の一文と図を添える
+//   （2026-12-28 Nao「実装に進む」。案C のモック。図は install-guide-figures.tsx で、読み上げない）。
+//   ほかのブラウザ（iPhone・iPad の Edge・Firefox など、Android の Samsung Internet・Firefox など）は、どれにも合う言い方で図を付けない（PR #131 のレビュー）
 import { ChevronRight, Smartphone } from "lucide-react";
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 
@@ -30,6 +31,11 @@ const initialSnapshot = (): InstallPromptSnapshot => INITIAL_INSTALL_PROMPT_SNAP
 function isStandalone(): boolean {
   const media = typeof window.matchMedia === "function" && window.matchMedia("(display-mode: standalone)").matches;
   return media || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+}
+
+/** 出す手順の種類。確認（prompt）を出せなかったときは、今までどおり Android の Chrome の手順 */
+function stepsFor(guide: InstallGuide): InstallSteps {
+  return guide === "ios" || guide === "ios_chrome" || guide === "ios_other" || guide === "android_other" ? guide : "android";
 }
 
 export function InstallGuideCard({ className }: { className?: string }) {
@@ -58,7 +64,7 @@ export function InstallGuideCard({ className }: { className?: string }) {
         // 確認を出せなかった（ブラウザが断った）。手順へ進む
       }
     }
-    setSteps(guide === "ios" || guide === "ios_chrome" ? guide : "android");
+    setSteps(stepsFor(guide));
   }
 
   // 手順の文と、その下の注意の一文（無いときは null）
@@ -75,7 +81,19 @@ export function InstallGuideCard({ className }: { className?: string }) {
             { text: t.pwa_install.ios_step2, note: t.pwa_install.ios_step2_note },
             { text: t.pwa_install.ios_chrome_step3, note: null },
           ]
-        : [
+        : steps === "ios_other"
+          ? [
+              { text: t.pwa_install.ios_other_step1, note: null },
+              { text: t.pwa_install.ios_step2, note: t.pwa_install.ios_step2_note },
+              { text: t.pwa_install.ios_other_step3, note: null },
+            ]
+          : steps === "android_other"
+            ? [
+                { text: t.pwa_install.android_other_step1, note: null },
+                { text: t.pwa_install.android_other_step2, note: null },
+                { text: t.pwa_install.android_other_step3, note: null },
+              ]
+            : [
             { text: t.pwa_install.android_step1, note: t.pwa_install.android_step1_note },
             { text: t.pwa_install.android_step2, note: null },
             { text: t.pwa_install.android_step3, note: null },
@@ -105,7 +123,7 @@ export function InstallGuideCard({ className }: { className?: string }) {
               </li>
             ))}
           </ol>
-          {(steps === "ios" || steps === "ios_chrome") && <p className="text-sm leading-relaxed text-muted-foreground">{t.pwa_install.ios_note}</p>}
+          {(steps === "ios" || steps === "ios_chrome" || steps === "ios_other") && <p className="text-sm leading-relaxed text-muted-foreground">{t.pwa_install.ios_note}</p>}
           <Button type="button" size="lg" className="w-full" onClick={() => setSteps(null)}>
             {t.pwa_install.close}
           </Button>

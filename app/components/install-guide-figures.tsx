@@ -3,13 +3,14 @@
 // - 読み上げない（aria-hidden）。手順は文だけで伝わる。図の中の名前は辞書の fig_*（ブラウザの画面の言葉に合わせる）
 // - 押すところは、シアン（--primary）の 2px の枠で囲む。光は付けない（docs/design.md の 2）。地は入力欄の地（--input-surface）
 // - 押せる要素を置かない（ボタンに見えても div と span）
+// - Safari・Chrome でないブラウザ（ios_other・android_other）は、画面がブラウザごとに違うので図を出さない（PR #131 のレビュー）
 import { ChevronLeft, Ellipsis, EllipsisVertical, Menu, RotateCw, Share, Smartphone, SquarePlus, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useT } from "~/i18n";
 import { cn } from "~/lib/utils";
 
-export type InstallSteps = "ios" | "ios_chrome" | "android";
+export type InstallSteps = "ios" | "ios_chrome" | "ios_other" | "android" | "android_other";
 
 const ICON = "size-4 shrink-0";
 const MARK = "rounded-full border-2 border-primary";
@@ -72,9 +73,10 @@ function SwitchOn() {
   );
 }
 
-/** 手順ごとの図（steps と 0 から数えた手順の番号） */
+/** 手順ごとの図（steps と 0 から数えた手順の番号）。図の無い手順では何も描かない */
 export function InstallStepFigure({ steps, index }: { steps: InstallSteps; index: number }) {
   const t = useT();
+  if (steps === "ios_other" || steps === "android_other") return null;
   if (steps === "ios") {
     if (index === 0)
       return (
