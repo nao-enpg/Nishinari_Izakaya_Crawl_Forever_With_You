@@ -1,5 +1,6 @@
 // ホーム画面に追加の案内を出すかの判定と、追加の確認のイベントの置き場（specs/021-pwa-install の research.md R-03・R-04、FR-007・FR-008、tasks.md T003）。
-// - decideInstallGuide: ホーム画面から開いている・アプリ内ブラウザでは出さない。確認を出せるなら prompt、iPhone・iPad は ios、Android は android、パソコンは出さない（S-02 の A）
+// - decideInstallGuide: ホーム画面から開いている・アプリ内ブラウザでは出さない。確認を出せるなら prompt、iPhone・iPad の Chrome は ios_chrome、
+//   ほかの iPhone・iPad は ios、Android は android、パソコンは出さない（S-02 の A）。ios_chrome は 2026-12-28 Nao「実装に進む」（案C）で足した
 // - createInstallPromptStore: beforeinstallprompt を止めて持ち、1回だけ使える。appinstalled で捨てて「追加済み」にする
 import { describe, expect, it, vi } from "vitest";
 
@@ -11,6 +12,10 @@ const UA = {
     "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1",
   iphoneChrome:
     "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1",
+  ipadChrome:
+    "Mozilla/5.0 (iPad; CPU OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1",
+  iphoneEdge:
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 EdgiOS/131.2903.68 Mobile/15E148 Safari/605.1.15",
   ipadOld:
     "Mozilla/5.0 (iPad; CPU OS 16_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1",
   // iPadOS 13 以降の Safari は、パソコンの Mac を名乗る
@@ -31,12 +36,22 @@ function input(overrides: Partial<InstallGuideInput>): InstallGuideInput {
 }
 
 describe("decideInstallGuide（R-03）", () => {
-  it("iPhone の Safari は ios（共有ボタンからの手順）", () => {
+  it("iPhone の Safari は ios（ページメニューの共有からの手順）", () => {
     expect(decideInstallGuide(input({}))).toBe("ios");
   });
 
-  it("iPhone の Chrome も ios（iOS 16.4 以降は共有から追加できる）", () => {
-    expect(decideInstallGuide(input({ userAgent: UA.iphoneChrome }))).toBe("ios");
+  it("iPhone・iPad の Chrome は ios_chrome（アドレスバーの右の共有からの手順。UA の CriOS で見分ける）", () => {
+    expect(decideInstallGuide(input({ userAgent: UA.iphoneChrome }))).toBe("ios_chrome");
+    expect(decideInstallGuide(input({ userAgent: UA.ipadChrome }))).toBe("ios_chrome");
+  });
+
+  it("iPhone のほかのブラウザ（Edge など）は今までどおり ios", () => {
+    expect(decideInstallGuide(input({ userAgent: UA.iphoneEdge }))).toBe("ios");
+  });
+
+  it("iPhone の Chrome でも、ホーム画面から開いているときとアプリ内ブラウザでは出さない", () => {
+    expect(decideInstallGuide(input({ userAgent: UA.iphoneChrome, standalone: true }))).toBe("hidden");
+    expect(decideInstallGuide(input({ userAgent: `${UA.iphoneChrome} Line/14.20.0` }))).toBe("hidden");
   });
 
   it("iPad は ios（古い iPad の UA も、Mac を名乗るがタッチのある iPadOS も）", () => {
