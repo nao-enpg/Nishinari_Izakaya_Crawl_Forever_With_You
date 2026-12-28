@@ -1,8 +1,11 @@
 // ホーム画面に追加の導線（specs/021-pwa-install の US1・FR-006〜FR-011、research.md R-03〜R-05・R-07、tasks.md T006）。
 // - マイページの一番下（サイトの情報へのリンクの上）に「ホーム画面に追加」の1行を出す（C-046）。
 //   トップには出さない（はじめは入口のカードの下にも出していたが、2026-12-25 Nao の「pwaの案内はマイページにもうあるので外す」で外した）
-// - iPhone の UA では、押すと共有ボタンからの手順のシート。閉じるとボタンにフォーカスが戻る（ja・en）
-// - Android の UA で確認を出せないときは、メニューからの手順のシート
+// - iPhone の Safari の UA では、押すとページメニュー（アドレス欄の左）の「共有」からの手順のシート。閉じるとボタンにフォーカスが戻る（ja・en）
+// - iPhone の Chrome の UA（CriOS）では、アドレスバーの右の共有ボタンからの手順のシート
+// - Android の UA で確認を出せないときは、メニュー（︙）の「インストールしてショートカットを作成」からの手順のシート
+// - 手順は iOS 27 と今の Chrome の画面に合わせ、図を添える（2026-12-28 Nao「実装に進む」。案C）。図は読み上げない（文だけで手順が伝わる）
+// - Safari・Chrome でないブラウザ（iPhone の Firefox、Android の Samsung Internet など）には、図の無い、どのブラウザにも合う言い方の手順（PR #131 のレビュー）
 // - 偽の beforeinstallprompt では、押すとその prompt が1回呼ばれ、appinstalled で行が消える。2回目は手順のシート
 // - ホーム画面から開いた形（display-mode: standalone）では、出さない。アプリ内ブラウザ（ログインできないのでマイページを開けない）と
 //   JavaScript なしで出さないことは、判定の単体テスト（test/pwa-install-guide.test.ts）と、部品が画面が動き出してから描くことで確かめる
@@ -21,25 +24,41 @@ const LOCALES = ["ja", "en"] as const;
 const UA = {
   iphoneSafari:
     "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1",
+  iphoneChrome:
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1",
+  iphoneFirefox:
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/133.0 Mobile/15E148 Safari/605.1.15",
   androidChrome:
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+  androidSamsung:
+    "Mozilla/5.0 (Linux; Android 14; SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/27.0 Chrome/125.0.0.0 Mobile Safari/537.36",
 };
 
 const TEXTS = {
   ja: {
     button: "ホーム画面に追加",
     title: "ホーム画面に追加する",
-    iosStep1: "共有ボタン",
-    androidStep1: "メニュー（︙）",
-    iosNote: "Safari とはログインが別",
+    iosStep1: "アドレス欄の左のページメニューボタン（≡）",
+    iosStep3: "「ウェブアプリとして開く」",
+    iosChromeStep1: "アドレスバーの右の共有ボタン",
+    androidStep1: "アドレスバーの右のメニュー（︙）",
+    iosOtherStep1: "画面の共有ボタン",
+    androidOtherStep1: "ブラウザのメニュー（︙",
+    androidStep2: "「インストールしてショートカットを作成」",
+    iosNote: "最初の1回だけもう一度ログイン",
     close: "閉じる",
   },
   en: {
     button: "Add to Home Screen",
     title: "Add to Home Screen",
-    iosStep1: "Share button",
-    androidStep1: "menu (⋮)",
-    iosNote: "separate from Safari",
+    iosStep1: "Page Menu button (≡)",
+    iosStep3: "“Open as Web App”",
+    iosChromeStep1: "Share button on the right of the address bar",
+    androidStep1: "menu (⋮) on the right of the address bar",
+    iosOtherStep1: "Tap the Share button (a square",
+    androidOtherStep1: "Tap the browser menu (⋮)",
+    androidStep2: "“Install and create shortcut”",
+    iosNote: "sign in once more the first time",
     close: "Close",
   },
 } as const;
@@ -74,6 +93,15 @@ async function dispatchFakeInstallPrompt(page: Page): Promise<void> {
     event.userChoice = Promise.resolve({ outcome: "dismissed" });
     window.dispatchEvent(event);
   });
+}
+
+/** 手順の図が数のとおりにあり、どれも読み上げない（aria-hidden）こと */
+async function expectFigures(dialog: Locator, count: number): Promise<void> {
+  const figures = dialog.locator("[data-testid='install-step-figure']");
+  await expect(figures).toHaveCount(count);
+  for (const figure of await figures.all()) {
+    await expect(figure).toHaveAttribute("aria-hidden", "true");
+  }
 }
 
 async function promptCalls(page: Page): Promise<number> {
@@ -138,7 +166,10 @@ test.describe("iPhone の Safari（手順のシート）", () => {
       await expect(dialog).toBeVisible();
       await expect(dialog.getByRole("listitem")).toHaveCount(3);
       await expect(dialog.getByRole("listitem").first()).toContainText(TEXTS[locale].iosStep1);
+      await expect(dialog.getByRole("listitem").nth(2)).toContainText(TEXTS[locale].iosStep3);
       await expect(dialog).toContainText(TEXTS[locale].iosNote);
+      // 図は読み上げない（aria-hidden）。手順は文だけで伝わる
+      await expectFigures(dialog, 3);
 
       await dialog.getByRole("button", { name: TEXTS[locale].close, exact: true }).click();
       await expect(dialog).toBeHidden();
@@ -177,6 +208,42 @@ test.describe("iPhone の Safari（手順のシート）", () => {
   });
 });
 
+test.describe("iPhone の Chrome（手順のシート）", () => {
+  test.use({ viewport: MOBILE, userAgent: UA.iphoneChrome, hasTouch: true });
+  test.beforeEach(async ({ page }) => blockRealInstallPrompt(page));
+
+  for (const locale of LOCALES) {
+    test(`${locale}: アドレスバーの右の共有ボタンからの手順が出る（Safari の手順ではない）`, async ({ page }, testInfo) => {
+      await openProfile(page, locale, uniqueGoogleSub(testInfo));
+      await addButton(page, locale).click();
+      const dialog = sheet(page, locale);
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole("listitem")).toHaveCount(3);
+      await expect(dialog.getByRole("listitem").first()).toContainText(TEXTS[locale].iosChromeStep1);
+      await expect(dialog).not.toContainText(TEXTS[locale].iosStep1);
+      await expect(dialog).toContainText(TEXTS[locale].iosNote);
+      await expectFigures(dialog, 3);
+    });
+  }
+});
+
+test.describe("iPhone の Safari・Chrome でないブラウザ（Firefox）", () => {
+  test.use({ viewport: MOBILE, userAgent: UA.iphoneFirefox, hasTouch: true });
+  test.beforeEach(async ({ page }) => blockRealInstallPrompt(page));
+
+  test("ja: どのブラウザにも合う言い方の手順が出て、図は無い", async ({ page }, testInfo) => {
+    await openProfile(page, "ja", uniqueGoogleSub(testInfo));
+    await addButton(page, "ja").click();
+    const dialog = sheet(page, "ja");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("listitem")).toHaveCount(3);
+    await expect(dialog.getByRole("listitem").first()).toContainText(TEXTS.ja.iosOtherStep1);
+    await expect(dialog).not.toContainText(TEXTS.ja.iosStep1);
+    await expect(dialog).toContainText(TEXTS.ja.iosNote);
+    await expectFigures(dialog, 0);
+  });
+});
+
 test.describe("Android の Chrome", () => {
   test.use({ viewport: MOBILE, userAgent: UA.androidChrome, hasTouch: true });
   test.beforeEach(async ({ page }) => blockRealInstallPrompt(page));
@@ -186,8 +253,11 @@ test.describe("Android の Chrome", () => {
       await openProfile(page, locale, uniqueGoogleSub(testInfo));
       await addButton(page, locale).click();
       await expect(sheet(page, locale)).toBeVisible();
+      await expect(sheet(page, locale).getByRole("listitem")).toHaveCount(3);
       await expect(sheet(page, locale).getByRole("listitem").first()).toContainText(TEXTS[locale].androidStep1);
+      await expect(sheet(page, locale).getByRole("listitem").nth(1)).toContainText(TEXTS[locale].androidStep2);
       await expect(sheet(page, locale)).not.toContainText(TEXTS[locale].iosNote);
+      await expectFigures(sheet(page, locale), 3);
     });
   }
 
@@ -206,6 +276,22 @@ test.describe("Android の Chrome", () => {
 
     await page.evaluate(() => window.dispatchEvent(new Event("appinstalled")));
     await expect(card(page, "ja")).toHaveCount(0);
+  });
+});
+
+test.describe("Android の Chrome でないブラウザ（Samsung Internet）", () => {
+  test.use({ viewport: MOBILE, userAgent: UA.androidSamsung, hasTouch: true });
+  test.beforeEach(async ({ page }) => blockRealInstallPrompt(page));
+
+  test("ja: 確認を出せないときは、どのブラウザにも合う言い方の手順が出て、図は無い", async ({ page }, testInfo) => {
+    await openProfile(page, "ja", uniqueGoogleSub(testInfo));
+    await addButton(page, "ja").click();
+    const dialog = sheet(page, "ja");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("listitem")).toHaveCount(3);
+    await expect(dialog.getByRole("listitem").first()).toContainText(TEXTS.ja.androidOtherStep1);
+    await expect(dialog).not.toContainText(TEXTS.ja.androidStep2);
+    await expectFigures(dialog, 0);
   });
 });
 
