@@ -981,6 +981,9 @@ test.describe("desktop top revert", () => {
 
 const F21_UA = {
   ios: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1",
+  // iPhone の Chrome の手順（2026-12-28 Nao「実装に進む」。案C）
+  "ios-chrome":
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1",
   android: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
 } as const;
 const F21_BUTTON = { ja: "ホーム画面に追加", en: "Add to Home Screen" } as const;
@@ -991,7 +994,7 @@ async function blockRealInstallPromptF21(page: Page): Promise<void> {
   });
 }
 
-for (const os of ["ios", "android"] as const) {
+for (const os of ["ios", "ios-chrome", "android"] as const) {
   test.describe(`phone f21 install guide ${os}`, () => {
     test.use({ viewport: DEVICES.phone.viewport, deviceScaleFactor: DEVICES.phone.deviceScaleFactor, userAgent: F21_UA[os], hasTouch: true });
 

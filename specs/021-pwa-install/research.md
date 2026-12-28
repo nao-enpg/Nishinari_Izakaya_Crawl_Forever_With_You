@@ -69,6 +69,12 @@
 
 - カード: `app/components/install-guide-card.tsx`。地 `--card`、線 `--border`、角 12px、中の余白 16px、説明（13〜16px）と「追加」（今の `Button`。主なボタンの地のシアン）。光は付けない（docs/design.md の 2）。
 - シート: 今の `app/components/ui/sheet.tsx`（radix の Dialog。下から出る）。見出し、手順の `<ol>`、注意の一文（iPhone だけ）、「閉じる」。閉じるとボタンにフォーカスが戻る（Radix の決まり）。
+- 手順（2026-12-28 に今のブラウザの画面に合わせた。Nao「実装に進む」）:
+  - iPhone・iPad の Safari（iOS 27）: Apple の iPhone ユーザガイド（Safari でブックマークする／ホーム画面に追加）は「ページメニューボタン →『共有』（タブの表示が『下』『上』なら共有ボタン）→『ホーム画面に追加』（無ければ下へスクロール）→『追加』」。コンパクト表示の下のバーは左から「戻る・ページメニュー・検索欄・再読み込み・その他」（同ガイドの Safari でブラウズする）。ページメニューの絵が ≡ であることは Apple の文に無く、技術記事（salao.jp 2026-10-15）に合わせた。iOS 26 から追加したサイトは既定で「ウェブアプリとして開く」（WebKit の Safari 26.0 の記事）。
+  - iPhone・iPad の Chrome: Google の Chrome ヘルプ（ウェブアプリを使う・iPhone と iPad）は「アドレスバーの右の『共有』→『ホーム画面に追加』→『追加』」。UA の `CriOS/` で見分ける（ほかの iOS のブラウザは Safari の手順のまま）。
+  - Android の Chrome: Google の Chrome ヘルプ（同・Android）は「アドレスバーの右の『︙』→『インストールしてショートカットを作成』→『インストール』」。古い版の「ホーム画面に追加」「アプリをインストール」は書かない。
+  - ほかのブラウザ（PR #131 のレビュー）: iOS は Safari（UA に `Version/` と `Safari/`、ほかのブラウザの印〈`FxiOS/`・`EdgiOS/`・`OPiOS/`・`OPT/`・`GSA/`・`YaBrowser/`・`DuckDuckGo/`・`Focus/`〉が無い）と Chrome（`CriOS/`）だけに画面どおりの手順を出し、ほかは「共有ボタン →『ホーム画面に追加』→『追加』」。Android は Chrome（`Chrome/` があり、`SamsungBrowser/`・`EdgA/`・`OPR/` などの印が無い）だけに画面どおりの手順を出し、ほかは「メニュー →『ホーム画面に追加』か『アプリをインストール』→『追加』か『インストール』」。どちらも図を付けない。印の無い Chrome 系（Brave など）は見分けられない。
+  - 図（`app/components/install-guide-figures.tsx`）は、押すところをシアンの枠で囲んだ簡単な絵。読み上げない（aria-hidden）。押せる要素を置かない。
 - トップ: 入口のカードの並び（`grid`）の後、同じ幅（`max-w-3xl`）で。マイページ: `<LegalLinks />` の直前、幅 `max-w-md`。
 - JavaScript が動く前・無いときは何も描かない（空の要素も置かない。レイアウトの空きを作らない）。出たときに下にずれるのは、カードより下にある要素（トップは無し、マイページはサイトの情報へのリンクだけ）だけ。
 
