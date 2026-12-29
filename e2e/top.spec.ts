@@ -452,6 +452,31 @@ for (const viewport of [
   });
 }
 
+// 高精細のスマホでは、トップの写真だけ 2560 幅を使う（2026-12-29 Nao「大きい写真にする」。C-058）。ほかの画面の背景（/login など）は 1280 幅のまま
+test.describe("トップの写真の大きさ（高精細のスマホ 390×844・3倍）", () => {
+  test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3 });
+
+  test("トップは 2560 幅、ログインの画面の背景は 1280 幅", async ({ page }) => {
+    await open(page, "/", { colorScheme: "dark" });
+    expect(await photoSources(page)).toMatch(/\/images\/top-2560\.(avif|jpg)/);
+    await open(page, "/login", { colorScheme: "dark" });
+    const login = await photoSources(page);
+    expect(login).toMatch(/\/images\/top-1280\.(avif|jpg)/);
+    expect(login).not.toMatch(/\/images\/top-2560\./);
+  });
+});
+
+test.describe("トップの写真の大きさ（高精細でないスマホ 390×844・1倍）", () => {
+  test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+
+  test("トップは 1280 幅", async ({ page }) => {
+    await open(page, "/", { colorScheme: "dark" });
+    const sources = await photoSources(page);
+    expect(sources).toMatch(/\/images\/top-1280\.(avif|jpg)/);
+    expect(sources).not.toMatch(/\/images\/top-2560\./);
+  });
+});
+
 // 文字を大きくする設定（ルートの文字の大きさ）を大きくすると、見出しも大きくなる（1.25rem より小さくしない。PR #132 のレビュー）
 test.describe("トップの見出しと文字の大きさの設定（スマホの幅 375×844）", () => {
   test.use({ viewport: { width: 375, height: 844 } });

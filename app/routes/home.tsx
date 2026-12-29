@@ -35,11 +35,12 @@ export default function Home() {
     <main className="relative isolate flex min-h-[calc(100svh-3.5rem-var(--nav-offset)-var(--oji-button-space,0px)-var(--header-flash-height,0px))] flex-col overflow-x-clip">
       {/*
         今のネオンの写真（飾り。C-058）。<main> の上の端（ヘッダーのすぐ下）から下の端まで、スマホとタブレットの幅は下のナビの裏（--nav-offset）まで伸ばす。
-        スマホの幅は真ん中に合わせ、768px 以上は上に合わせる（2026-12-29 Nao「上に合わせる」）。届く前と届かないときは暗い地
+        スマホの幅は真ん中に合わせ、768px 以上は上に合わせる（2026-12-29 Nao「上に合わせる」）。届く前と届かないときは暗い地。
+        高精細の画面ではスマホの幅でも 2560 幅の写真を使う（bg-photo-top-sharp。app/app.css。2026-12-29 Nao「大きい写真にする」）
       */}
       <div
         aria-hidden="true"
-        className="bg-photo-top pointer-events-none absolute inset-x-0 top-0 bottom-[calc(var(--nav-offset)*-1)] -z-10 bg-background bg-cover bg-center md:bg-top"
+        className="bg-photo-top bg-photo-top-sharp pointer-events-none absolute inset-x-0 top-0 bottom-[calc(var(--nav-offset)*-1)] -z-10 bg-background bg-cover bg-center md:bg-top"
       >
         {/*
           覆い（2026-12-29 Nao「案B」）: 上は写真のまま、下へいくほど地の色に近づける（35% の所で 35%、65% の所で 62%、下の端で 78%）。
