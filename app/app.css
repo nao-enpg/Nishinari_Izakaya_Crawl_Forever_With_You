@@ -145,6 +145,16 @@
     }
   }
   /*
+   * トップの写真（home.tsx。.bg-photo-top と一緒に付ける）だけは、スマホの幅でも高精細の画面なら 2560 幅を使う。
+   * C-058 で写真を最初の画面いっぱいに敷き、iPhone での引き伸ばしが約 2.3〜2.8 倍になったため（2026-12-29 Nao「大きい写真にする」。
+   * トップの写真の通信量は AVIF で約 104KB → 約 281KB）。ほかの画面の背景（photo-background.tsx）は今のまま
+   */
+  @media (min-resolution: 2dppx) {
+    .bg-photo-top.bg-photo-top-sharp {
+      background-image: image-set(url("/images/top-2560.avif") type("image/avif"), url("/images/top-2560.jpg") type("image/jpeg"));
+    }
+  }
+  /*
    * トップの入口のカードの写真（home.tsx の TopCard。呑みに行くはビール、呑み計画を立てるは乾杯）。
    * F9 で一度外したが、2026-12-15 Nao が関門2で「今まで使っていた画像をそのまま継続利用」と決めたので、F1〜F8 と同じ形で戻した（tasks.md T049）
    */
