@@ -2,19 +2,22 @@
 // - 見出し「Welcome to DEEP OSAKA」は、どちらの言語でも英語（Q-007）。日本語の画面では、その部分の言語を英語と示す
 // - フッターは無い（F9 から。2026-12-15 Nao が関門2で決めた。FR-021、C-031。スマホで見える範囲を広く取るため）。
 //   お問い合わせ・利用規約・プライバシーポリシーへのリンクは、ログインの画面とマイページの一番下（app/components/legal-links.tsx）
-// - F9（specs/009-design-refresh の contracts/screens.md の 3、research.md R-05、docs/design.md の 2・3・5・9、FR-010、tasks.md T023）:
-//   - 上に今のネオンの写真（public/images/top-*。CSS の背景 .bg-photo-top）を、スマホで画面の高さの 65%、パソコンで 70% に出し、下側を地の色へぼかす。
-//     写真は飾りなので読み上げない。CSS の背景なので、写真が届く前に文字とカードが出る（F1 の SC-006・R-18）。写真が届く前と届かないときは暗い地
-//   - 写真の下側（ぼかした地の上）に、見出し（見出しの書体。弱い光の text-shadow）と説明。写真の上に absolute で乗せず、通常の流れで
-//     負のマージンで重ねる（文字が伸びたら写真の下へ伸びる。文字の後ろは、ぼかしの濃い所か地の色。T039 のレビュー）
-//   - その下に入口のカード2枚（写真・名前・説明。説明の地はスマホとパソコンで違う。下の TopCard）。写真は今までのビール（呑みに行く）と乾杯（呑み計画を立てる）
-//     （2026-12-15 Nao が関門2で「今まで使っていた画像をそのまま継続利用」と決めた。tasks.md T049）。F9 ではスマホは縦に2枚、パソコンは横に2枚（スマホも横は C-046）。
+// - F9（specs/009-design-refresh の contracts/screens.md の 3、research.md R-05、docs/design.md の 2・3・5・9、FR-010、tasks.md T023）から:
+//   - 見出し（見出しの書体。弱い光の text-shadow）と説明、その下に入口のカード2枚（写真・名前・説明。説明の地はスマホとパソコンで違う。下の TopCard）。
+//     写真は今までのビール（呑みに行く）と乾杯（呑み計画を立てる）（2026-12-15 Nao が関門2で「今まで使っていた画像をそのまま継続利用」と決めた。tasks.md T049）。
 //     リンクの名前（aria-label。カードの見出しと同じ文言。D-007）と説明の読み上げ（aria-describedby）は今のまま。
 //     フォーカスの輪は base の層の2色の輪（シアンの 2px の輪と、地の色に固めた 2px の隙間。research.md R-07、docs/design.md の 5）
 // - スマホの幅（768px 未満）は、入口の2枚を横に並べる（差分台帳 C-046。2026-12-24 Nao が UI 改善案の3を「スマホ表示のみで、パソコンは今のまま」で採用）。
-//   C-046 で一度 40% にした写真の高さと、「何ができるか」を言う文に替えた説明・入口の説明の文言は、2026-12-25 Nao の
-//   「spは背景のメインイメージの存在感がなくなっちゃったので元に戻す」「文言も元に戻す」で C-046 の前（写真 65%、文言は C-044 の2行）に戻した。
-//   写真が高い分、背の低い画面では入口の2枚が最初の画面に入りきらない（C-046 の前と同じ）
+//   文言は C-044 の2行（2026-12-25 Nao の「文言も元に戻す」で C-046 の前に戻した）
+// - 写真と文字の置き方（差分台帳 C-058。2026-12-29 Nao がモックを見て「見出しを1行にでいきましょう」「案B」「上に合わせる」）:
+//   - 今のネオンの写真（public/images/top-*。CSS の背景 .bg-photo-top）を、ヘッダーのすぐ下から <main> の下の端まで敷く。スマホとタブレットの幅は、
+//     さらに下のナビの裏（--nav-offset の分）まで伸ばし、最初の画面いっぱいに出す。写真の上に、下へいくほど地の色に近づく覆い（0 → 35% → 62% → 78%）をかける。
+//     写真は飾りなので読み上げない。CSS の背景なので、写真が届く前に文字とカードが出る（F1 の SC-006・R-18）。写真が届く前と届かないときは暗い地
+//   - 写真は、スマホの幅は真ん中に合わせ（箱が縦長なので左右だけが切れる）、768px 以上は上に合わせる（下だけが切れ、通天閣の上まで見える）
+//   - スマホの幅: 見出しを1行（文字の大きさは 2rem か画面の幅の 6.4% の小さいほう）にし、入口の2枚が動かさずに最初の画面に全部入るところまで、
+//     見出しと説明を上げる（<main> の高さは最初の画面の高さなので、見出しの前の空きを伸び縮みさせ、入口の下の余白を 0.75rem にする）。
+//     背の高い画面では、写真の高さを画面の 65% にしていた頃の位置（写真の下の端から 9rem 上）より下へは下げない
+//   - 768px 以上: 見出しの位置は今のまま（ヘッダーの下から「画面の高さの 70%〈20rem 以上〉− 9rem」）。入口の下の余白も今のまま
 // - ホーム画面に追加の案内は置かない（2026-12-25 Nao「pwaの案内はマイページにもうあるので外す」。マイページの1行は残す。C-046）
 import { useId } from "react";
 
@@ -25,37 +28,45 @@ export default function Home() {
   const t = useT();
   const locale = useLocale();
   return (
-    // 画面の高さいっぱい（ヘッダーとスマホの下のナビとおぢのボタンの分を引く）。下のナビとボタンの分の空きは <body> の下の余白（root.tsx）が持つ
-    <main className="flex min-h-[calc(100svh-3.5rem-var(--nav-offset)-var(--oji-button-space,0px))] flex-col">
-      <div aria-hidden="true" className="relative">
+    // 画面の高さいっぱい（ヘッダーとスマホの下のナビとおぢのボタンの分を引く）。下のナビとボタンの分の空きは <body> の下の余白（root.tsx）が持つ。
+    // 写真の層（-z-10）を <main> の中に閉じ込めるため isolate にする
+    <main className="relative isolate flex min-h-[calc(100svh-3.5rem-var(--nav-offset)-var(--oji-button-space,0px))] flex-col">
+      {/*
+        今のネオンの写真（飾り。C-058）。<main> の上の端（ヘッダーのすぐ下）から下の端まで、スマホとタブレットの幅は下のナビの裏（--nav-offset）まで伸ばす。
+        スマホの幅は真ん中に合わせ、768px 以上は上に合わせる（2026-12-29 Nao「上に合わせる」）。届く前と届かないときは暗い地
+      */}
+      <div
+        aria-hidden="true"
+        className="bg-photo-top pointer-events-none absolute inset-x-0 top-0 bottom-[calc(var(--nav-offset)*-1)] -z-10 bg-background bg-cover bg-center md:bg-top"
+      >
         {/*
-          今のネオンの写真（飾り）。高さはスマホで画面の 65%、パソコンで 70%。どちらも 20rem より低くしない。届く前と届かないときは暗い地
-          （スマホの 65% は F9 の形。C-046 で 40% にしたのを、2026-12-25 Nao の「元に戻す」で戻した）
+          覆い（2026-12-29 Nao「案B」）: 上は写真のまま、下へいくほど地の色に近づける（35% の所で 35%、65% の所で 62%、下の端で 78%）。
+          見出しと説明はこの覆いの上（スマホの 390×701 で、文字の後ろのいちばん明るい所との比が見出し 3.9:1・説明 5.4:1。モックでの見積もり）
         */}
-        <div className="bg-photo-top h-[65svh] min-h-80 bg-background bg-cover bg-center md:h-[70svh]" />
-        {/*
-          写真の下側を地の色へぼかす（光で読みやすさを足さない）。高さは写真の 2/3 で、20rem（写真の最小の高さ）より低くしない。
-          下の 45%（55% から下。20rem の 45% = 9rem 以上）は地の色の 85% 以上の濃さ。見出しと説明は、この濃い所（-mt-36 = 9rem）に重ねる
-        */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-2/3 min-h-80 bg-linear-to-b from-transparent via-background/85 via-55% to-background" />
+        <div className="absolute inset-0 bg-[linear-gradient(to_bottom,transparent,color-mix(in_oklab,var(--background)_35%,transparent)_35%,color-mix(in_oklab,var(--background)_62%,transparent)_65%,color-mix(in_oklab,var(--background)_78%,transparent))]" />
       </div>
       {/*
-        見出しと説明（T039 のレビュー）: 写真の上に absolute で乗せず、通常の流れで写真の下側に負のマージンで重ねる。
-        背の低い画面・横向き・200% の拡大で文字が伸びたときは、写真の下（地の色の上）へ伸びる（上の写真へは伸びない）。
-        文字の後ろは、ぼかしの濃い所（地の色の 85% 以上）か地の色
+        見出しの前の空き（C-058）。スマホの幅は伸び縮みして、入口の2枚を最初の画面の下（下のナビの上 0.75rem）に置く。
+        ただし「画面の高さの 65%〈20rem 以上〉− 9rem」より大きくしない（背の高い画面で文字が下がりすぎない）。
+        768px 以上は「画面の高さの 70%〈20rem 以上〉− 9rem」で固定（今の位置のまま）
       */}
-      <div className="relative mx-auto -mt-36 flex w-full max-w-4xl flex-col items-center gap-3 px-4 text-center md:gap-4">
+      <div aria-hidden="true" className="max-h-[calc(max(20rem,65svh)-9rem)] min-h-0 flex-1 md:h-[calc(max(20rem,70svh)-9rem)] md:max-h-none md:flex-none" />
+      {/*
+        見出しと説明。文字が伸びたとき（横向き・200% の拡大）は、見出しの前の空きが縮み、それでも足りなければ <main> が下へ伸びる
+      */}
+      <div className="mx-auto flex w-full max-w-4xl flex-col items-center gap-3 px-4 text-center md:gap-4">
         <h1
           lang={locale === "ja" ? "en" : undefined}
-          className="text-[2rem] leading-tight text-foreground [text-shadow:var(--glow-soft)] md:text-[2.75rem]"
+          // スマホの幅は1行（C-058）。幅 320px でも1行に収まる大きさ（2rem か画面の幅の 6.4% の小さいほう）
+          className="text-[min(2rem,6.4vw)] leading-tight text-foreground [text-shadow:var(--glow-soft)] md:text-[2.75rem]"
         >
           {t.static_pages.top.welcome}
         </h1>
         {/* 説明の \n は改行にする（white-space: pre-line。日本語は「最高の居酒屋情報を提供します」の前で2行。C-044） */}
         <p className="max-w-2xl text-base leading-relaxed whitespace-pre-line text-foreground md:text-lg">{t.static_pages.top.description}</p>
       </div>
-      {/* 入口の2枚は、どの幅でも横に2枚（スマホも横に並べる。C-046） */}
-      <div className="mx-auto grid w-full max-w-3xl grid-cols-2 gap-3 px-4 pt-4 pb-10 md:pt-8">
+      {/* 入口の2枚は、どの幅でも横に2枚（スマホも横に並べる。C-046）。スマホの幅の下の余白は 0.75rem（最初の画面に入れる。C-058） */}
+      <div className="mx-auto grid w-full max-w-3xl grid-cols-2 gap-3 px-4 pt-4 pb-3 md:pt-8 md:pb-10">
         <TopCard
           to="/izakayas"
           photoClassName="bg-photo-beer"

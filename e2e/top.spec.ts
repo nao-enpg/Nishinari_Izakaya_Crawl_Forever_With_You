@@ -4,7 +4,8 @@
 // ログインの画面とマイページの一番下へ移した（e2e/legal-links.spec.ts）。X の共有と © は、どの画面にも出さない。
 // F9（specs/009-design-refresh の FR-009・FR-010、contracts/screens.md の 1〜3、tasks.md T019）から、ヘッダーはサイト名と言語の切り替えだけで、
 // ログインはナビの「ログイン」（/login へのふつうのリンク）。Google のロゴ（飾り。D-028）は /login のボタンにだけ出る（e2e/auth.spec.ts で確かめる）。
-// トップは、上にネオンの写真（今の写真。スマホで画面の高さの 65% 程度、パソコンで 70% 程度）、その下側に見出しと説明、その下に入口の2枚（どの幅でも横に2枚。C-046）。
+// トップは、ネオンの写真（今の写真）をヘッダーの下から最初の画面いっぱいに敷き、下へいくほど暗くする覆いをかけ、その上に見出しと説明、入口の2枚（どの幅でも横に2枚。C-046）。
+// スマホの幅は、見出しを1行にし、入口の2枚が最初の画面に全部入るところまで見出しと説明を上げる。パソコンの幅は写真を上に合わせ、文字と入口の位置は今のまま（C-058。2026-12-29 Nao）。
 // ホーム画面に追加の案内はトップに置かない（2026-12-25 Nao。マイページの1行だけ。e2e/pwa-install.spec.ts）。
 // 入口の2枚は、今までのビール（呑みに行く）と乾杯（呑み計画を立てる）の写真のカード（2026-12-15 Nao が関門2で決めた。tasks.md T049）。
 import type { Page } from "@playwright/test";
@@ -225,16 +226,34 @@ test.describe("トップ（/）", () => {
   });
 });
 
-/** 今のネオンの写真（/images/top-*）を出している要素（CSS の背景か <img>）のうち、いちばん高いものの、画面の高さに対する割合 */
-async function topPhotoRatio(page: Page): Promise<number | null> {
+/** 今のネオンの写真（/images/top-*）を出している要素（CSS の背景か <img>）のうち、いちばん高いものの、ページの上からの位置・背景の位置・覆いの有無 */
+async function topPhoto(page: Page) {
   return page.evaluate(() => {
     const elements = [...document.querySelectorAll<HTMLElement>("body *")].filter((element) => {
       if (/\/images\/top-/.test(getComputedStyle(element).backgroundImage)) return true;
       return element instanceof HTMLImageElement && /\/images\/top-/.test(element.currentSrc || element.getAttribute("src") || "");
     });
-    const heights = elements.map((element) => element.getBoundingClientRect().height);
-    return heights.length === 0 ? null : Math.max(...heights) / window.innerHeight;
+    if (elements.length === 0) return null;
+    const element = elements.reduce((a, b) => (b.getBoundingClientRect().height > a.getBoundingClientRect().height ? b : a));
+    const rect = element.getBoundingClientRect();
+    // 覆い（写真の中の、写真と同じ大きさのグラデーションの層）
+    const veil = [...element.querySelectorAll<HTMLElement>("*")].find((child) => {
+      const box = child.getBoundingClientRect();
+      return getComputedStyle(child).backgroundImage.includes("linear-gradient") && Math.abs(box.height - rect.height) <= 1 && Math.abs(box.width - rect.width) <= 1;
+    });
+    return {
+      top: rect.top + window.scrollY,
+      bottom: rect.bottom + window.scrollY,
+      position: getComputedStyle(element).backgroundPosition,
+      veil: veil !== undefined,
+      innerHeight: window.innerHeight,
+    };
   });
+}
+
+/** ヘッダーの下の端（ページの上から） */
+async function headerBottom(page: Page): Promise<number> {
+  return page.getByRole("banner").evaluate((el) => el.getBoundingClientRect().bottom + window.scrollY);
 }
 
 /** 入口の2枚のリンクの矩形（呑みに行く・呑み計画を立てるの順） */
@@ -245,43 +264,49 @@ async function entryBoxes(page: Page, locale: Locale) {
   );
 }
 
-// 写真の高さと入口の並び（F9 の FR-010 はスマホで画面の高さの 65% 程度。C-046〈2026-12-24 Nao が UI 改善案の3を
-// 「スマホ表示のみで、パソコンは今のまま」で採用〉から、入口の2枚を横に並べる）。
-// C-046 で一度 40% にして入口の2枚を最初の画面に入れたが、2026-12-25 Nao の「spは背景のメインイメージの存在感がなくなっちゃったので元に戻す」で
-// 写真は 65% 程度〈60〜70% を許す〉に戻した。写真が高い分、入口の2枚は最初の画面に入りきらないことがある（C-046 の前と同じ）ので、そこは確かめない。
-// 375×550 は iPhone SE の Safari の見える高さ、390×664 は iPhone 14 の Safari の見える高さ（ツールバーの分を引いた高さ。PR #109 のレビュー）
+// 写真と入口（C-058。2026-12-29 Nao「見出しを1行にでいきましょう」「案B」）。写真はヘッダーのすぐ下から最初の画面の下（下のナビの裏）まで敷き、
+// 下へいくほど暗くする覆いをかける。見出しは1行にし、入口の2枚が動かさずに最初の画面に全部入るところまで見出しと説明を上げる
+// （背の高い画面では、写真の高さを 65% にしていた頃の位置より下へは下げない）。
+// 375×550 は iPhone SE の Safari の見える高さ、390×664 は iPhone 14 の Safari の見える高さ（ツールバーの分を引いた高さ。PR #109 のレビュー）、
+// 390×701 は iOS 27 の Safari の見える高さ（2026-12-28 の Nao のスクリーンショット）、412×791 は Pixel 11 の Chrome の見える高さの見積もり
 for (const viewport of [
   { width: 390, height: 844 },
+  { width: 390, height: 701 },
   { width: 390, height: 664 },
   { width: 375, height: 550 },
+  { width: 412, height: 791 },
 ]) {
   test.describe(`トップの写真と入口（スマホの幅 ${viewport.width}×${viewport.height}）`, () => {
     test.use({ viewport });
 
     for (const locale of ["ja", "en"] as const) {
-      if (viewport.height === 844) {
-        test(`${locale}: ネオンの写真（top-*）の高さが、画面の高さの 60〜70%`, async ({ page }) => {
-          await open(page, "/", { locale, colorScheme: "dark" });
-          const ratio = await topPhotoRatio(page);
-          expect(ratio, "ネオンの写真の要素が無い").not.toBeNull();
-          expect(ratio!).toBeGreaterThanOrEqual(0.6);
-          expect(ratio!).toBeLessThanOrEqual(0.7);
-        });
-      }
+      test(`${locale}: ネオンの写真がヘッダーのすぐ下から画面の下まで敷かれ、真ん中に合わせ、覆いがかかる`, async ({ page }) => {
+        await open(page, "/", { locale, colorScheme: "dark" });
+        const photo = await topPhoto(page);
+        expect(photo, "ネオンの写真の要素が無い").not.toBeNull();
+        expect(Math.abs(photo!.top - (await headerBottom(page))), "写真がヘッダーのすぐ下から始まらない").toBeLessThanOrEqual(1);
+        expect(photo!.bottom, "写真が画面の下まで届かない").toBeGreaterThanOrEqual(photo!.innerHeight - 1);
+        expect(photo!.position).toBe("50% 50%");
+        expect(photo!.veil, "写真に覆いが無い").toBe(true);
+      });
 
-      test(`${locale}: 入口の2枚が横に並び、下へ動かすと2枚とも下のナビより上に出る`, async ({ page }) => {
+      test(`${locale}: 入口の2枚が横に並び、動かさなくても2枚とも下のナビより上に全部見える`, async ({ page }) => {
         await open(page, "/", { locale, colorScheme: "dark" });
         const [izakaya, plan] = await entryBoxes(page, locale);
         // 横に並ぶ（上の端がそろい、呑みに行くが左）
         expect(Math.abs(izakaya!.y - plan!.y), "2枚の上の端がそろわない").toBeLessThanOrEqual(1);
         expect(izakaya!.x + izakaya!.width).toBeLessThanOrEqual(plan!.x);
-        // 一番下まで動かすと、2枚とも下のナビの上の端より上で終わる（ナビに隠れたままにならない）
-        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-        const [izakayaScrolled, planScrolled] = await entryBoxes(page, locale);
+        // 最初の画面で、2枚とも下のナビの上の端より上で終わり、ヘッダーより下から始まる
         const navTop = (await mainNav(page, locale).boundingBox())!.y;
-        for (const box of [izakayaScrolled!, planScrolled!]) expect(box.y + box.height, "入口が下のナビに隠れる").toBeLessThanOrEqual(navTop + 0.5);
+        const top = await headerBottom(page);
+        for (const box of [izakaya!, plan!]) {
+          expect(box.y + box.height, "入口が下のナビに隠れる").toBeLessThanOrEqual(navTop + 0.5);
+          expect(box.y, "入口がヘッダーに隠れる").toBeGreaterThanOrEqual(top - 0.5);
+        }
+        // 見出しもヘッダーの下に出る
+        const heading = (await page.getByRole("heading", { level: 1 }).boundingBox())!;
+        expect(heading.y, "見出しがヘッダーに隠れる").toBeGreaterThanOrEqual(top - 0.5);
       });
-
 
       test(`${locale}: 入口のカードの中に角丸の箱（--photo-scrim の地）は無く、写真の下側をぼかした地の上に名前と説明がある`, async ({ page }) => {
         await open(page, "/", { locale, colorScheme: "dark" });
@@ -341,21 +366,49 @@ test.describe("トップの入口の英語の文字とぼかし（スマホの�
   }
 });
 
-// パソコンの幅は今のまま（写真は画面の高さの 70% 程度、入口は横に2枚。C-046 はスマホだけ）
+// パソコンの幅（C-058）: 写真はヘッダーのすぐ下から入口の下まで敷いて上に合わせ（2026-12-29 Nao「上に合わせる」）、覆いをかける。
+// 見出し・説明・入口の位置は今のまま（見出しの上の端は、ヘッダーの下から「画面の高さの 70%〈20rem 以上〉− 9rem」）
 test.describe("トップの写真と入口（パソコンの幅 1280×800）", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test("ネオンの写真の高さが画面の高さの 65〜75% で、入口の2枚は横に並ぶ", async ({ page }) => {
+  test("ネオンの写真は上に合わせて入口の下まで敷き、見出しと入口の位置は今のまま", async ({ page }) => {
     await open(page, "/", { colorScheme: "dark" });
-    const ratio = await topPhotoRatio(page);
-    expect(ratio, "ネオンの写真の要素が無い").not.toBeNull();
-    expect(ratio!).toBeGreaterThanOrEqual(0.65);
-    expect(ratio!).toBeLessThanOrEqual(0.75);
+    const photo = await topPhoto(page);
+    expect(photo, "ネオンの写真の要素が無い").not.toBeNull();
+    const top = await headerBottom(page);
+    expect(Math.abs(photo!.top - top), "写真がヘッダーのすぐ下から始まらない").toBeLessThanOrEqual(1);
+    expect(photo!.position).toBe("50% 0%");
+    expect(photo!.veil, "写真に覆いが無い").toBe(true);
+    const heading = (await page.getByRole("heading", { level: 1 }).boundingBox())!;
+    expect(Math.abs(heading.y - (top + Math.max(320, 800 * 0.7) - 144)), "見出しの位置が今と違う").toBeLessThanOrEqual(2);
     const [izakaya, plan] = await entryBoxes(page, "ja");
     expect(Math.abs(izakaya!.y - plan!.y)).toBeLessThanOrEqual(1);
     // 入口のカードの高さは今のまま（14rem 以上）
     expect(izakaya!.height).toBeGreaterThanOrEqual(224);
+    // 写真は入口の下まで敷かれている
+    expect(photo!.bottom, "写真が入口の下まで届かない").toBeGreaterThanOrEqual(izakaya!.y + izakaya!.height);
   });
+});
+
+// 見出し「Welcome to DEEP OSAKA」は、スマホの幅で1行（C-058。iPhone SE の 320 から Pro Max の 440 まで）。パソコンの幅は今までどおり1行
+test.describe("トップの見出しの行（スマホの幅）", () => {
+  for (const width of [320, 375, 390, 412, 440]) {
+    test(`幅 ${width} で見出しが1行で、横にはみ出さない`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await open(page, "/", { colorScheme: "dark" });
+      const heading = page.getByRole("heading", { level: 1 });
+      await expect(heading).toBeVisible();
+      const result = await heading.evaluate((h) => ({
+        lines: Math.round(h.getBoundingClientRect().height / parseFloat(getComputedStyle(h).lineHeight)),
+        right: h.getBoundingClientRect().right,
+        left: h.getBoundingClientRect().left,
+        width: document.documentElement.clientWidth,
+      }));
+      expect(result.lines, JSON.stringify(result)).toBe(1);
+      expect(result.left).toBeGreaterThanOrEqual(0);
+      expect(result.right).toBeLessThanOrEqual(result.width);
+    });
+  }
 });
 
 // トップの説明は、日本語は「最高の居酒屋情報を提供します」の前で改行して、ちょうど2行（C-044）。
