@@ -30,7 +30,9 @@ export default function Home() {
   return (
     // 画面の高さいっぱい（ヘッダーとスマホの下のナビとおぢのボタンの分を引く）。下のナビとボタンの分の空きは <body> の下の余白（root.tsx）が持つ。
     // 写真の層（-z-10）を <main> の中に閉じ込めるため isolate にする
-    <main className="relative isolate flex min-h-[calc(100svh-3.5rem-var(--nav-offset)-var(--oji-button-space,0px))] flex-col">
+    // ヘッダーの下の知らせ（FlashArea）が出ている間は、その高さ（--header-flash-height。flash-area.tsx が書く）も引く（知らせが出ても入口の2枚がナビに隠れない。PR #132 のレビュー）。
+    // 文字の後ろの影（下の見出しと説明）は画面の幅いっぱいに広げるので、横にはみ出す分（スクロールバーの幅）を切る
+    <main className="relative isolate flex min-h-[calc(100svh-3.5rem-var(--nav-offset)-var(--oji-button-space,0px)-var(--header-flash-height,0px))] flex-col overflow-x-clip">
       {/*
         今のネオンの写真（飾り。C-058）。<main> の上の端（ヘッダーのすぐ下）から下の端まで、スマホとタブレットの幅は下のナビの裏（--nav-offset）まで伸ばす。
         スマホの幅は真ん中に合わせ、768px 以上は上に合わせる（2026-12-29 Nao「上に合わせる」）。届く前と届かないときは暗い地
@@ -54,11 +56,22 @@ export default function Home() {
       {/*
         見出しと説明。文字が伸びたとき（横向き・200% の拡大）は、見出しの前の空きが縮み、それでも足りなければ <main> が下へ伸びる
       */}
-      <div className="mx-auto flex w-full max-w-4xl flex-col items-center gap-3 px-4 text-center md:gap-4">
+      <div className="relative isolate mx-auto flex w-full max-w-4xl flex-col items-center gap-3 px-4 text-center md:gap-4">
+        {/*
+          文字の後ろの柔らかい影（飾り。PR #132 のレビュー）。覆いの濃さは写真の高さに対する位置で決まり、背の低い画面や横向きでは文字が覆いの薄い所に来るので、
+          文字に付けて伸ばす。画面の幅いっぱいで、見出しの上 3rem で写真から薄く始まり、文字の後ろは地の色の 45%、説明の下 1rem で消える。
+          下の覆いと重なるので、文字の後ろは覆いの濃さに関わらず 45% 以上（モックでの見積もりで、iPhone SE の 375×550 でも見出し約 7.6:1・説明約 8.5:1）
+        */}
+        <span
+          aria-hidden="true"
+          data-testid="top-text-shade"
+          className="pointer-events-none absolute -top-12 -bottom-4 left-1/2 -z-10 w-screen -translate-x-1/2 bg-[linear-gradient(to_bottom,transparent,color-mix(in_oklab,var(--background)_45%,transparent)_3rem,color-mix(in_oklab,var(--background)_45%,transparent)_calc(100%-1rem),transparent)]"
+        />
         <h1
           lang={locale === "ja" ? "en" : undefined}
-          // スマホの幅は1行（C-058）。幅 320px でも1行に収まる大きさ（2rem か画面の幅の 6.4% の小さいほう）
-          className="text-[min(2rem,6.4vw)] leading-tight text-foreground [text-shadow:var(--glow-soft)] md:text-[2.75rem]"
+          // スマホの幅は1行（C-058）。幅 320px でも1行に収まる大きさ（2rem か画面の幅の 6.4% の小さいほう）。
+          // 文字を大きくする設定（ルートの文字の大きさ）にも付いていくよう、1.25rem より小さくしない（大きくしたときは2行に折れてよい。PR #132 のレビュー）
+          className="text-[max(1.25rem,min(2rem,6.4vw))] leading-tight text-foreground [text-shadow:var(--glow-soft)] md:text-[2.75rem]"
         >
           {t.static_pages.top.welcome}
         </h1>

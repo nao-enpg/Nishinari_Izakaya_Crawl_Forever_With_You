@@ -84,6 +84,24 @@ export function FlashArea({ serverFlash }: { serverFlash: ServerFlash | null }) 
     };
   }, [hydrated, flashId, timed, hidden, paused]);
 
+  // 出ている間は、知らせの高さを <html> の --header-flash-height に書く（トップの <main> が最初の画面の高さからこの分を引き、入口の2枚が下のナビに隠れない。
+  // 差分台帳 C-058、PR #132 のレビュー）。文の長さ・画面の幅で変わるので測り続け、消えたら外す
+  const areaRef = useRef<HTMLDivElement>(null);
+  const visible = flash !== null && !hidden;
+  useEffect(() => {
+    const area = areaRef.current;
+    if (!visible || area === null) return;
+    const root = document.documentElement;
+    const write = () => root.style.setProperty("--header-flash-height", `${area.getBoundingClientRect().height}px`);
+    write();
+    const observer = new ResizeObserver(write);
+    observer.observe(area);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--header-flash-height");
+    };
+  }, [visible, flashId]);
+
   if (flash === null || hidden) return null;
 
   function close() {
@@ -100,6 +118,7 @@ export function FlashArea({ serverFlash }: { serverFlash: ServerFlash | null }) 
 
   return (
     <div
+      ref={areaRef}
       data-testid="header-flash"
       className="mx-auto max-w-6xl space-y-2 px-4 pt-4"
       onPointerEnter={() => setPointerInside(true)}
